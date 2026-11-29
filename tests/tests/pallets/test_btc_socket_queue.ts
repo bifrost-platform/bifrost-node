@@ -464,10 +464,6 @@ describeDevNode('pallet_btc_socket_queue - submit unsigned pbst', (context) => {
       psbt: VALID_UNSIGNED_PSBT
     };
 
-    const authority = ((await context.polkadotApi.query.btcSocketQueue.authority()) as any).unwrap().toString();
-    const authorityNonce = async () => ((await context.polkadotApi.query.system.account(authority)) as any).nonce.toNumber();
-    const nonceBefore = await authorityNonce();
-
     await context.polkadotApi.tx.btcSocketQueue.submitUnsignedPsbt(msg, VALID_UNSIGNED_PSBT_SUBMISSION_SIG).send();
     await context.createBlock();
 
@@ -482,9 +478,6 @@ describeDevNode('pallet_btc_socket_queue - submit unsigned pbst', (context) => {
     const rawSocketMessage: any = await context.polkadotApi.query.btcSocketQueue.socketMessages(SOCKET_MESSAGE_SEQ_ID);
     const socketMessage = rawSocketMessage.toHuman();
     expect(socketMessage).is.ok;
-
-    // the socket lookup is read-only, so it must not bump the authority's EVM nonce
-    expect(await authorityNonce()).eq(nonceBefore);
   });
 });
 
@@ -839,11 +832,20 @@ describeDevNode('pallet_btc_socket_queue - rollback request', (context) => {
       unsignedPsbt: VALID_ROLLBACK_PSBT,
     };
 
+    // alith is both the sudo signer and the socket queue authority
+    const authority = ((await context.polkadotApi.query.btcSocketQueue.authority()) as any).unwrap().toString();
+    expect(authority.toLowerCase()).eq(alith.address.toLowerCase());
+    const authorityNonce = async () => ((await context.polkadotApi.query.system.account(authority)) as any).nonce.toNumber();
+    const nonceBefore = await authorityNonce();
+
     await context.createBlock();
     await context.polkadotApi.tx.sudo.sudo(
       context.polkadotApi.tx.btcSocketQueue.submitRollbackRequest(msg)
     ).signAndSend(alith);
     await context.createBlock();
+
+    // +1 for the signed sudo extrinsic only: the BitcoinSocket lookup is read-only
+    expect(await authorityNonce()).eq(nonceBefore + 1);
 
     const rawRollbackRequest: any = await context.polkadotApi.query.btcSocketQueue.rollbackRequests(VALID_ROLLBACK_PSBT_TXID);
     const rollbackRequest = rawRollbackRequest.toHuman();
