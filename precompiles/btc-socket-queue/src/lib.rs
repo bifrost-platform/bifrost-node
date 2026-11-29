@@ -9,12 +9,16 @@ use pallet_evm::AddressMapping;
 use precompile_utils::prelude::*;
 
 use fp_account::EthereumSignature;
-use sp_core::{H160, H256, U256};
+use sp_core::{ConstU32, H160, H256, U256};
 use sp_runtime::traits::Dispatchable;
 use sp_std::{marker::PhantomData, vec, vec::Vec};
 
 mod types;
 use types::{BitcoinAddressString, EvmRollbackRequestOf, RollbackRequest};
+
+/// Max array length accepted by `filterExecutableMsgs`. Arguments are decoded before the
+/// per-element gas is charged, so an unbounded array would be decoded for free.
+const MAX_SEQUENCES: u32 = 1_000;
 
 /// A precompile to wrap the functionality from `pallet_btc_socket_queue`.
 pub struct BtcSocketQueuePrecompile<Runtime>(PhantomData<Runtime>);
@@ -178,11 +182,14 @@ where
 	#[precompile::view]
 	fn filter_executable_msgs(
 		handle: &mut impl PrecompileHandle,
-		sequences: Vec<U256>,
+		sequences: BoundedVec<U256, ConstU32<MAX_SEQUENCES>>,
 	) -> EvmResult<Vec<U256>> {
-		handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
+		// one `SocketMessages` read per sequence
+		handle.record_cost(
+			RuntimeHelper::<Runtime>::db_read_gas_cost().saturating_mul(sequences.len() as u64),
+		)?;
 
-		Ok(sequences
+		Ok(Vec::from(sequences)
 			.into_iter()
 			.filter(|seq| pallet_btc_socket_queue::SocketMessages::<Runtime>::get(seq).is_none())
 			.collect())
