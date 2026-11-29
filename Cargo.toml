@@ -89,7 +89,6 @@ scale-info = { version = "2.11.6", default-features = false, features = [
 	"derive",
 	"serde",
 ] }
-evm = { version = "0.43.4", default-features = false }
 ethereum = { version = "0.18.2", default-features = false, features = [
 	"with-scale",
 ] }
