@@ -94,8 +94,12 @@ where
 	#[precompile::public("isRelayers(address[])")]
 	#[precompile::public("is_relayers(address[])")]
 	#[precompile::view]
-	fn is_relayers(handle: &mut impl PrecompileHandle, relayers: Vec<Address>) -> EvmResult<bool> {
+	fn is_relayers(
+		handle: &mut impl PrecompileHandle,
+		relayers: BoundedVec<Address, ConstU32<MAX_AUTHORITIES>>,
+	) -> EvmResult<bool> {
 		handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
+		let relayers: Vec<Address> = relayers.into();
 
 		Self::dedup_sort_validate(&relayers, false, |relayer| {
 			RelayManagerOf::<Runtime>::is_relayer(relayer)
@@ -107,10 +111,11 @@ where
 	#[precompile::view]
 	fn is_selected_relayers(
 		handle: &mut impl PrecompileHandle,
-		relayers: Vec<Address>,
+		relayers: BoundedVec<Address, ConstU32<MAX_AUTHORITIES>>,
 		is_initial: bool,
 	) -> EvmResult<bool> {
 		handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
+		let relayers: Vec<Address> = relayers.into();
 
 		Self::dedup_sort_validate(&relayers, false, |relayer| {
 			RelayManagerOf::<Runtime>::is_selected_relayer(relayer, is_initial)
@@ -122,10 +127,11 @@ where
 	#[precompile::view]
 	fn is_complete_selected_relayers(
 		handle: &mut impl PrecompileHandle,
-		relayers: Vec<Address>,
+		relayers: BoundedVec<Address, ConstU32<MAX_AUTHORITIES>>,
 		is_initial: bool,
 	) -> EvmResult<bool> {
 		handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
+		let relayers: Vec<Address> = relayers.into();
 
 		Self::dedup_sort_validate(&relayers, true, |relayer| {
 			RelayManagerOf::<Runtime>::is_selected_relayer(relayer, is_initial)
@@ -171,10 +177,11 @@ where
 	fn is_previous_selected_relayers(
 		handle: &mut impl PrecompileHandle,
 		round_index: RoundIndex,
-		relayers: Vec<Address>,
+		relayers: BoundedVec<Address, ConstU32<MAX_AUTHORITIES>>,
 		is_initial: bool,
 	) -> EvmResult<bool> {
 		handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
+		let relayers: Vec<Address> = relayers.into();
 
 		let unique_relayers = relayers
 			.iter()
