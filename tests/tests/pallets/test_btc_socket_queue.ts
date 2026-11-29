@@ -464,6 +464,10 @@ describeDevNode('pallet_btc_socket_queue - submit unsigned pbst', (context) => {
       psbt: VALID_UNSIGNED_PSBT
     };
 
+    const authority = ((await context.polkadotApi.query.btcSocketQueue.authority()) as any).unwrap().toString();
+    const authorityNonce = async () => ((await context.polkadotApi.query.system.account(authority)) as any).nonce.toNumber();
+    const nonceBefore = await authorityNonce();
+
     await context.polkadotApi.tx.btcSocketQueue.submitUnsignedPsbt(msg, VALID_UNSIGNED_PSBT_SUBMISSION_SIG).send();
     await context.createBlock();
 
@@ -478,6 +482,9 @@ describeDevNode('pallet_btc_socket_queue - submit unsigned pbst', (context) => {
     const rawSocketMessage: any = await context.polkadotApi.query.btcSocketQueue.socketMessages(SOCKET_MESSAGE_SEQ_ID);
     const socketMessage = rawSocketMessage.toHuman();
     expect(socketMessage).is.ok;
+
+    // the socket lookup is read-only, so it must not bump the authority's EVM nonce
+    expect(await authorityNonce()).eq(nonceBefore);
   });
 });
 
