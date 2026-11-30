@@ -719,4 +719,27 @@ describeDevNode('precompile_bfc_staking - precompile gas estimation', (context) 
     const gas = await bfc_staking.methods.candidate_bond_more(data).estimateGas({ from: alithStash.public });
     expect(Number(gas)).greaterThan(0);
   });
+
+  // Regression: array-input views must charge per element and reject arrays above MAX_AUTHORITIES,
+  // otherwise a contract can loop STATICCALLs over a huge array and stall block production.
+  it('should charge per element and bound `estimated_yearly_return` arrays', async function () {
+    const bfc_staking: any = new context.web3.eth.Contract(BFC_STAKING_ABI, PRECOMPILE_ADDRESS);
+    const args = (n: number) => [
+      Array.from({ length: n }, (_, i) => `0x${(i + 1).toString(16).padStart(40, '0')}`),
+      Array(n).fill('1'),
+    ];
+    const estimate = async (n: number) =>
+      Number(await bfc_staking.methods.estimated_yearly_return(...args(n)).estimateGas({ from: alithStash.public }));
+
+    const gasDiff = (await estimate(100)) - (await estimate(1));
+    expect(gasDiff).greaterThanOrEqual(99 * 4000);
+
+    let reverted = false;
+    try {
+      await bfc_staking.methods.estimated_yearly_return(...args(1001)).call({ from: alithStash.public });
+    } catch {
+      reverted = true;
+    }
+    expect(reverted, 'arrays longer than MAX_AUTHORITIES must revert').to.be.true;
+  });
 });
