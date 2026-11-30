@@ -176,6 +176,7 @@ interface InvestmentsV2 {
         uint256 pending_deposit_assets,
         uint256 product_nav
     );
+    event InvestmentRefunded(uint64 product_id, bytes32 request_id);
 
     /**
      * @notice Record a pending deposit or redeem request as it arrives at the
@@ -326,6 +327,20 @@ interface InvestmentsV2 {
     ) external;
 
     /**
+     * @notice Record that a pending request was refunded to its investor instead of
+     *         approved.
+     * @dev Only callable by the calling product's registered Valuation contract
+     *      address, same as record_investment_request.
+     *      Moves the entry from RequestedInvestments to RefundedInvestments, so it no
+     *      longer appears in get_pending_requests and get_request returns status 2.
+     *      Reverts if `request_id` is not pending (unknown, approved or already
+     *      refunded). Emits InvestmentRefunded on success.
+     * @param product_id The product the request belongs to
+     * @param request_id The pending request being refunded
+     */
+    function record_investment_refund(uint64 product_id, bytes32 request_id) external;
+
+    /**
      * @notice Read a product's current settlement_id — the value most recently passed to
      *         record_settlement.
      * @dev This pallet never generates or increments settlement_id itself — the Valuation
@@ -361,10 +376,11 @@ interface InvestmentsV2 {
     ) external view returns (bytes32[] memory request_ids);
 
     /**
-     * @notice Read a single request's current state — pending or approved.
-     * @dev Reverts if no request exists for `request_id` (neither pending nor approved).
-     *      `settlement_id` is the request-time cycle while pending, or the approval-time
-     *      cycle once approved (these can differ — see record_investment_approval notes).
+     * @notice Read a single request's current state — pending, approved or refunded.
+     * @dev Reverts if no request exists for `request_id` (not pending, approved or refunded).
+     *      `settlement_id` is the request-time cycle while pending or once refunded, or the
+     *      approval-time cycle once approved (these can differ — see
+     *      record_investment_approval notes).
      * @param product_id The product the request belongs to
      * @param request_id The request to look up
      * @return investor           Investor address on the external chain
@@ -373,7 +389,7 @@ interface InvestmentsV2 {
      * @return amount             Investor's full requested amount (pre-allocation)
      * @return settlement_id      See dev notes above
      * @return order_type         0 = redeem, 1 = deposit
-     * @return status             0 = pending, 1 = approved
+     * @return status             0 = pending, 1 = approved, 2 = refunded
      */
     function get_request(
         uint64 product_id,
