@@ -56,7 +56,7 @@ pub mod v1 {
 ///
 /// Gated on the storage version (1 → 2). A chain the pallet is newly added to
 /// is set straight to 2 before migrations run, so this is skipped there and
-/// `v1::SeedDefaultTemplates` seeds the v2 defaults directly.
+/// `v1::SeedDefaultTemplates` seeds the current defaults directly.
 pub mod v2 {
 	use super::*;
 

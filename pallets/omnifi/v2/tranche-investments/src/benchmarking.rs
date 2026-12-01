@@ -205,4 +205,17 @@ mod benchmarks {
 
 		assert!(Settlements::<T>::contains_key(PID, sid(SID_LOW)));
 	}
+
+	#[benchmark]
+	fn record_investment_refund() {
+		seed_request::<T>(rid(1), U256::from(1_000_000u64));
+
+		#[extrinsic_call]
+		_(origin::<T>() as T::RuntimeOrigin, PID, rid(1));
+
+		assert!(!RequestedInvestments::<T>::contains_key(PID, rid(1)));
+		assert!(RefundedInvestments::<T>::contains_key(PID, rid(1)));
+	}
+
+	impl_benchmark_test_suite!(Pallet, crate::mock::new_test_ext(), crate::mock::Test);
 }

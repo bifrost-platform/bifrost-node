@@ -3,15 +3,21 @@
 //!
 //! Slot names follow the contract event the recorder observes for that step
 //! (`…Bridged` for a CCCP bridge tx, `…Received` for a hook tx with no domain
-//! event of its own). Slot ids are contiguous in typical chronological order;
-//! changing a flow means a new template version, renumbered from scratch.
+//! event of its own). Slot ids are contiguous in typical chronological order.
+//! Changing a flow means a new template version. A version that only adds
+//! optional slots after the last step (`mc-deposit` v2, `mc-redeem` v2 and v3)
+//! appends them after the previous version's ids; one that adds a step in the
+//! middle (`mc-deposit` v3) is renumbered, since an instance's stage is its
+//! highest completed main slot id.
 //! The defaults cover products whose transfer method is CCTP or none. A
 //! product that moves assets over CCCP instead (`BRIDGE_CCCP`, e.g. one with a
 //! spoke CCTP doesn't reach) is assigned the opt-in [`mc_settle_cccp`] for its
 //! settlement flow. A product with a spoke the hub reaches over the
 //! MessageGateway instead of CCCP (Solana) is assigned the opt-in `*-sol`
 //! templates ([`mc_deposit_sol`], …) for its deposit, redeem, settlement and
-//! whitelist flows. Step-by-step recorder guidance lives in
+//! whitelist flows. A product with a spoke InstantSwap is assigned the opt-in
+//! [`instant`] for the `instant` flow (no default for that flow at all).
+//! Step-by-step recorder guidance lives in
 //! `docs/tranche-tx-registry-v3/default-templates.md`.
 
 use crate::{
@@ -27,12 +33,15 @@ pub const FLOW_REDEEM: FlowId = slug("redeem"); // 0x72656465656d000000000000000
 pub const FLOW_SETTLEMENT: FlowId = slug("settlement"); // 0x736574746c656d656e74000000000000
 pub const FLOW_WHITELIST: FlowId = slug("whitelist"); // 0x77686974656c69737400000000000000
 pub const FLOW_RECEIVE: FlowId = slug("receive"); // 0x72656365697665000000000000000000
+pub const FLOW_INSTANT: FlowId = slug("instant"); // 0x696e7374616e74000000000000000000
 
 // ---- template ids (name is bytes16, same padding as flow ids) ----
 pub const MC_DEPOSIT_V1: TemplateId = TemplateId { name: slug("mc-deposit"), version: 1 }; // 0x6d632d6465706f736974000000000000
 pub const MC_REDEEM_V1: TemplateId = TemplateId { name: slug("mc-redeem"), version: 1 }; // 0x6d632d72656465656d00000000000000
 pub const MC_DEPOSIT_V2: TemplateId = TemplateId { name: slug("mc-deposit"), version: 2 }; // 0x6d632d6465706f736974000000000000
 pub const MC_REDEEM_V2: TemplateId = TemplateId { name: slug("mc-redeem"), version: 2 }; // 0x6d632d72656465656d00000000000000
+pub const MC_DEPOSIT_V3: TemplateId = TemplateId { name: slug("mc-deposit"), version: 3 }; // 0x6d632d6465706f736974000000000000
+pub const MC_REDEEM_V3: TemplateId = TemplateId { name: slug("mc-redeem"), version: 3 }; // 0x6d632d72656465656d00000000000000
 pub const MC_SETTLEMENT_V1: TemplateId = TemplateId { name: slug("mc-settlement"), version: 1 }; // 0x6d632d736574746c656d656e74000000
 /// Opt-in settlement template for `BRIDGE_CCCP` products — never a default flow.
 pub const MC_SETTLE_CCCP_V1: TemplateId = TemplateId { name: slug("mc-settle-cccp"), version: 1 }; // 0x6d632d736574746c652d636363700000
@@ -48,6 +57,8 @@ pub const MC_REDEEM_SOL_V1: TemplateId = TemplateId { name: slug("mc-redeem-sol"
 pub const MC_SETTLE_SOL_V1: TemplateId = TemplateId { name: slug("mc-settle-sol"), version: 1 }; // 0x6d632d736574746c652d736f6c000000
 pub const MC_WHITELIST_SOL_V1: TemplateId =
 	TemplateId { name: slug("mc-whitelist-sol"), version: 1 }; // 0x6d632d77686974656c6973742d736f6c
+/// Opt-in template for products with a spoke InstantSwap — never a default flow.
+pub const INSTANT_V1: TemplateId = TemplateId { name: slug("instant"), version: 1 }; // 0x696e7374616e74000000000000000000
 
 fn slot(id: SlotId, name: &str, required: bool) -> SlotDef {
 	SlotDef { id, name: BoundedVec::truncate_from(name.as_bytes().to_vec()), required }
@@ -105,6 +116,45 @@ pub fn mc_deposit_v2() -> Template {
 	t
 }
 
+/// Owner refund of a carried request (2026-11-30), slots 8–12 of both
+/// `mc-deposit` v3 and `mc-redeem` v3, all optional. The hub refunds a request
+/// it keeps carrying (`RequestRefunded`, after which the recorder closes the
+/// instance `Failed`), may re-send the message (`RefundResent`), and the
+/// REQUEST_REFUND message (kind 17, EVM spokes only) makes it claimable on the
+/// vault spoke (`RequestRefundable`) until the investor takes it back
+/// (`RefundClaimed`). Slots 9–12 land after the close; a closed instance still
+/// takes evidence.
+fn refund_slots() -> [SlotDef; 5] {
+	[
+		slot(8, "RequestRefunded", false),
+		slot(9, "RefundResent", false),
+		slot(10, "RefundBridged", false),
+		slot(11, "RequestRefundable", false),
+		slot(12, "RefundClaimed", false),
+	]
+}
+
+/// `mc-deposit` v3 = v2 + `DepositCarried` (the hub's price-fixing tx deferred
+/// this deposit — one attempt per carried round, linked to that settlement,
+/// like `mc-redeem`'s `RedeemCarried`) + the refund slots 8–12 (see
+/// [`refund_slots`]). `DepositCarried` comes before approval, so the slots
+/// after `BatchRouted` move up by one: approval 5, `SettleApplied` 6,
+/// `RequestClaimed` 7.
+pub fn mc_deposit_v3() -> Template {
+	let mut main = vec![
+		slot(0, "DepositRequested", true),
+		slot(1, "DepositBridged", false),
+		slot(2, "DepositQueued", true),
+		slot(3, "BatchRouted", false),
+		slot(4, "DepositCarried", false),
+		slot(5, "DepositsApproved", true),
+		slot(6, "SettleApplied", true),
+		slot(7, "RequestClaimed", false),
+	];
+	main.extend(refund_slots());
+	template(true, main, vec![])
+}
+
 /// Multichain redeem. Queueing only records the request; the payout is pulled
 /// by the round-close batch ROUTE (per chain, not per request — recorded on
 /// the settlement instance's `pull` / `hold` lanes) and the request is
@@ -133,6 +183,15 @@ pub fn mc_redeem() -> Template {
 pub fn mc_redeem_v2() -> Template {
 	let mut t = mc_redeem();
 	t.main.force_push(slot(7, "RequestClaimed", false));
+	t
+}
+
+/// `mc-redeem` v3 = v2 + the refund slots 8–12 (see [`refund_slots`]).
+pub fn mc_redeem_v3() -> Template {
+	let mut t = mc_redeem_v2();
+	for s in refund_slots() {
+		t.main.force_push(s);
+	}
 	t
 }
 
@@ -456,12 +515,22 @@ pub fn receive() -> Template {
 	template(true, vec![slot(0, "Received", true)], vec![])
 }
 
+/// A spoke InstantSwap swap at the last confirmed share price — opens and
+/// completes in one attestation, nothing reaches the hub. The one slot covers
+/// both `InstantDeposit` and `InstantWithdraw` (the kind goes in the instance
+/// metadata). Only products with an InstantSwap deployed are assigned it.
+pub fn instant() -> Template {
+	template(true, vec![slot(0, "Swapped", true)], vec![])
+}
+
 pub fn templates() -> Vec<(TemplateId, Template)> {
 	vec![
 		(MC_DEPOSIT_V1, mc_deposit()),
 		(MC_REDEEM_V1, mc_redeem()),
 		(MC_DEPOSIT_V2, mc_deposit_v2()),
 		(MC_REDEEM_V2, mc_redeem_v2()),
+		(MC_DEPOSIT_V3, mc_deposit_v3()),
+		(MC_REDEEM_V3, mc_redeem_v3()),
 		(MC_SETTLEMENT_V1, mc_settlement()),
 		(MC_SETTLE_CCCP_V1, mc_settle_cccp()),
 		(MC_WHITELIST_V1, mc_whitelist()),
@@ -474,13 +543,14 @@ pub fn templates() -> Vec<(TemplateId, Template)> {
 		(MC_REDEEM_SOL_V1, mc_redeem_sol()),
 		(MC_SETTLE_SOL_V1, mc_settle_sol()),
 		(MC_WHITELIST_SOL_V1, mc_whitelist_sol()),
+		(INSTANT_V1, instant()),
 	]
 }
 
 pub fn default_flows() -> Vec<(ProductModel, FlowId, TemplateId)> {
 	vec![
-		(ProductModel::Multichain, FLOW_DEPOSIT, MC_DEPOSIT_V2),
-		(ProductModel::Multichain, FLOW_REDEEM, MC_REDEEM_V2),
+		(ProductModel::Multichain, FLOW_DEPOSIT, MC_DEPOSIT_V3),
+		(ProductModel::Multichain, FLOW_REDEEM, MC_REDEEM_V3),
 		(ProductModel::Multichain, FLOW_SETTLEMENT, MC_SETTLEMENT_V1),
 		(ProductModel::Multichain, FLOW_WHITELIST, MC_WHITELIST_V1),
 		(ProductModel::Multichain, FLOW_RECEIVE, RECEIVE_V1),

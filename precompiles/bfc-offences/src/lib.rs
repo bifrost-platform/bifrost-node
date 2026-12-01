@@ -5,8 +5,8 @@ use pallet_evm::AddressMapping;
 
 use precompile_utils::prelude::*;
 
-use bp_staking::TierType;
-use sp_core::{H160, H256};
+use bp_staking::{TierType, MAX_AUTHORITIES};
+use sp_core::{ConstU32, H160, H256};
 use sp_std::{collections::btree_set::BTreeSet, marker::PhantomData, vec, vec::Vec};
 
 mod types;
@@ -81,9 +81,13 @@ where
 	#[precompile::view]
 	fn validator_offences(
 		handle: &mut impl PrecompileHandle,
-		validators: Vec<Address>,
+		validators: BoundedVec<Address, ConstU32<MAX_AUTHORITIES>>,
 	) -> EvmResult<EvmValidatorOffencesOf> {
-		handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
+		// one `ValidatorOffences` read per validator
+		handle.record_cost(
+			RuntimeHelper::<Runtime>::db_read_gas_cost().saturating_mul(validators.len() as u64),
+		)?;
+		let validators: Vec<Address> = validators.into();
 
 		let unique_validators: BTreeSet<Runtime::AccountId> = validators
 			.iter()

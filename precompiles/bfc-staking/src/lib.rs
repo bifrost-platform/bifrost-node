@@ -121,10 +121,11 @@ where
 	#[precompile::view]
 	fn is_selected_candidates(
 		handle: &mut impl PrecompileHandle,
-		candidates: Vec<Address>,
+		candidates: BoundedVec<Address, ConstU32<MAX_AUTHORITIES>>,
 		tier: u32,
 	) -> EvmResult<bool> {
 		handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
+		let candidates: Vec<Address> = candidates.into();
 
 		Ok(Self::compare_selected_candidates(
 			Self::get_unique_candidates(&candidates)?,
@@ -146,10 +147,11 @@ where
 	#[precompile::view]
 	fn is_complete_selected_candidates(
 		handle: &mut impl PrecompileHandle,
-		candidates: Vec<Address>,
+		candidates: BoundedVec<Address, ConstU32<MAX_AUTHORITIES>>,
 		tier: u32,
 	) -> EvmResult<bool> {
 		handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
+		let candidates: Vec<Address> = candidates.into();
 
 		Ok(Self::compare_selected_candidates(
 			Self::get_unique_candidates(&candidates)?,
@@ -193,9 +195,10 @@ where
 	fn is_previous_selected_candidates(
 		handle: &mut impl PrecompileHandle,
 		round_index: RoundIndex,
-		candidates: Vec<Address>,
+		candidates: BoundedVec<Address, ConstU32<MAX_AUTHORITIES>>,
 	) -> EvmResult<bool> {
 		handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
+		let candidates: Vec<Address> = candidates.into();
 
 		let previous_selected_candidates = Self::get_previous_selected_candidates(&round_index)?;
 		Ok(Self::get_unique_candidates(&candidates)?
@@ -439,16 +442,19 @@ where
 	#[precompile::view]
 	fn estimated_yearly_return(
 		handle: &mut impl PrecompileHandle,
-		candidates: Vec<Address>,
-		amounts: Vec<U256>,
+		candidates: BoundedVec<Address, ConstU32<MAX_AUTHORITIES>>,
+		amounts: BoundedVec<U256, ConstU32<MAX_AUTHORITIES>>,
 	) -> EvmResult<Vec<u128>> {
-		handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
-		let candidates = candidates
-			.clone()
+		// one `CandidateInfo` read per candidate, plus one for the shared reads below
+		handle.record_cost(
+			RuntimeHelper::<Runtime>::db_read_gas_cost()
+				.saturating_mul(candidates.len() as u64 + 1),
+		)?;
+		let candidates = Vec::from(candidates)
 			.into_iter()
 			.map(|address| Runtime::AddressMapping::into_account_id(address.0))
 			.collect::<Vec<Runtime::AccountId>>();
-		let amounts = Self::u256_array_to_amount_array(amounts)?;
+		let amounts = Self::u256_array_to_amount_array(amounts.into())?;
 		if candidates.len() < 1 {
 			return Err(RevertReason::custom("Empty candidates vector received").into());
 		}
