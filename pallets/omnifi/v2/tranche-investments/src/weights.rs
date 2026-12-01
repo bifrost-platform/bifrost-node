@@ -67,26 +67,29 @@ pub trait WeightInfo {
 	fn record_investment_approvals(n: u32, ) -> Weight;
 	fn record_adapter_valuations() -> Weight;
 	fn record_settlement() -> Weight;
+	fn record_investment_refund() -> Weight;
 }
 
 /// Weights for `pallet_tranche_investments_v2` using the Substrate node and recommended hardware.
 pub struct SubstrateWeight<T>(PhantomData<T>);
 impl<T: frame_system::Config> WeightInfo for SubstrateWeight<T> {
 	/// Storage: `TrancheSystem::Vaults` (r:1 w:0)
-	/// Proof: `TrancheSystem::Vaults` (`max_values`: None, `max_size`: Some(53), added: 2528, mode: `MaxEncodedLen`)
+	/// Proof: `TrancheSystem::Vaults` (`max_values`: None, `max_size`: Some(65), added: 2540, mode: `MaxEncodedLen`)
 	/// Storage: `TrancheInvestmentsV2::RequestedInvestments` (r:1 w:1)
-	/// Proof: `TrancheInvestmentsV2::RequestedInvestments` (`max_values`: None, `max_size`: Some(205), added: 2680, mode: `MaxEncodedLen`)
+	/// Proof: `TrancheInvestmentsV2::RequestedInvestments` (`max_values`: None, `max_size`: Some(229), added: 2704, mode: `MaxEncodedLen`)
 	/// Storage: `TrancheInvestmentsV2::ApprovedInvestments` (r:1 w:0)
-	/// Proof: `TrancheInvestmentsV2::ApprovedInvestments` (`max_values`: None, `max_size`: Some(882), added: 3357, mode: `MaxEncodedLen`)
+	/// Proof: `TrancheInvestmentsV2::ApprovedInvestments` (`max_values`: None, `max_size`: Some(1026), added: 3501, mode: `MaxEncodedLen`)
+	/// Storage: `TrancheInvestmentsV2::RefundedInvestments` (r:1 w:0)
+	/// Proof: `TrancheInvestmentsV2::RefundedInvestments` (`max_values`: None, `max_size`: Some(241), added: 2716, mode: `MaxEncodedLen`)
 	/// Storage: `Timestamp::Now` (r:1 w:0)
 	/// Proof: `Timestamp::Now` (`max_values`: Some(1), `max_size`: Some(8), added: 503, mode: `MaxEncodedLen`)
 	fn record_investment_request() -> Weight {
 		// Proof Size summary in bytes:
-		//  Measured:  `334`
-		//  Estimated: `4347`
+		//  Measured:  `346`
+		//  Estimated: `4491`
 		// Minimum execution time: 18_000_000 picoseconds.
-		Weight::from_parts(19_000_000, 4347)
-			.saturating_add(T::DbWeight::get().reads(4_u64))
+		Weight::from_parts(19_000_000, 4491)
+			.saturating_add(T::DbWeight::get().reads(5_u64))
 			.saturating_add(T::DbWeight::get().writes(1_u64))
 	}
 	/// Storage: `TrancheInvestmentsV2::RequestedInvestments` (r:1 w:1)
@@ -165,25 +168,42 @@ impl<T: frame_system::Config> WeightInfo for SubstrateWeight<T> {
 			.saturating_add(T::DbWeight::get().reads(103_u64))
 			.saturating_add(T::DbWeight::get().writes(3_u64))
 	}
+	/// Storage: `TrancheInvestmentsV2::RequestedInvestments` (r:1 w:1)
+	/// Proof: `TrancheInvestmentsV2::RequestedInvestments` (`max_values`: None, `max_size`: Some(229), added: 2704, mode: `MaxEncodedLen`)
+	/// Storage: `Timestamp::Now` (r:1 w:0)
+	/// Proof: `Timestamp::Now` (`max_values`: Some(1), `max_size`: Some(8), added: 503, mode: `MaxEncodedLen`)
+	/// Storage: `TrancheInvestmentsV2::RefundedInvestments` (r:0 w:1)
+	/// Proof: `TrancheInvestmentsV2::RefundedInvestments` (`max_values`: None, `max_size`: Some(241), added: 2716, mode: `MaxEncodedLen`)
+	fn record_investment_refund() -> Weight {
+		// Proof Size summary in bytes:
+		//  Measured:  `509`
+		//  Estimated: `3694`
+		// Minimum execution time: 13_000_000 picoseconds.
+		Weight::from_parts(13_000_000, 3694)
+			.saturating_add(T::DbWeight::get().reads(2_u64))
+			.saturating_add(T::DbWeight::get().writes(2_u64))
+	}
 }
 
 // For backwards compatibility and tests.
 impl WeightInfo for () {
 	/// Storage: `TrancheSystem::Vaults` (r:1 w:0)
-	/// Proof: `TrancheSystem::Vaults` (`max_values`: None, `max_size`: Some(53), added: 2528, mode: `MaxEncodedLen`)
+	/// Proof: `TrancheSystem::Vaults` (`max_values`: None, `max_size`: Some(65), added: 2540, mode: `MaxEncodedLen`)
 	/// Storage: `TrancheInvestmentsV2::RequestedInvestments` (r:1 w:1)
-	/// Proof: `TrancheInvestmentsV2::RequestedInvestments` (`max_values`: None, `max_size`: Some(205), added: 2680, mode: `MaxEncodedLen`)
+	/// Proof: `TrancheInvestmentsV2::RequestedInvestments` (`max_values`: None, `max_size`: Some(229), added: 2704, mode: `MaxEncodedLen`)
 	/// Storage: `TrancheInvestmentsV2::ApprovedInvestments` (r:1 w:0)
-	/// Proof: `TrancheInvestmentsV2::ApprovedInvestments` (`max_values`: None, `max_size`: Some(882), added: 3357, mode: `MaxEncodedLen`)
+	/// Proof: `TrancheInvestmentsV2::ApprovedInvestments` (`max_values`: None, `max_size`: Some(1026), added: 3501, mode: `MaxEncodedLen`)
+	/// Storage: `TrancheInvestmentsV2::RefundedInvestments` (r:1 w:0)
+	/// Proof: `TrancheInvestmentsV2::RefundedInvestments` (`max_values`: None, `max_size`: Some(241), added: 2716, mode: `MaxEncodedLen`)
 	/// Storage: `Timestamp::Now` (r:1 w:0)
 	/// Proof: `Timestamp::Now` (`max_values`: Some(1), `max_size`: Some(8), added: 503, mode: `MaxEncodedLen`)
 	fn record_investment_request() -> Weight {
 		// Proof Size summary in bytes:
-		//  Measured:  `334`
-		//  Estimated: `4347`
+		//  Measured:  `346`
+		//  Estimated: `4491`
 		// Minimum execution time: 18_000_000 picoseconds.
-		Weight::from_parts(19_000_000, 4347)
-			.saturating_add(RocksDbWeight::get().reads(4_u64))
+		Weight::from_parts(19_000_000, 4491)
+			.saturating_add(RocksDbWeight::get().reads(5_u64))
 			.saturating_add(RocksDbWeight::get().writes(1_u64))
 	}
 	/// Storage: `TrancheInvestmentsV2::RequestedInvestments` (r:1 w:1)
@@ -261,5 +281,20 @@ impl WeightInfo for () {
 		Weight::from_parts(455_000_000, 253790)
 			.saturating_add(RocksDbWeight::get().reads(103_u64))
 			.saturating_add(RocksDbWeight::get().writes(3_u64))
+	}
+	/// Storage: `TrancheInvestmentsV2::RequestedInvestments` (r:1 w:1)
+	/// Proof: `TrancheInvestmentsV2::RequestedInvestments` (`max_values`: None, `max_size`: Some(229), added: 2704, mode: `MaxEncodedLen`)
+	/// Storage: `Timestamp::Now` (r:1 w:0)
+	/// Proof: `Timestamp::Now` (`max_values`: Some(1), `max_size`: Some(8), added: 503, mode: `MaxEncodedLen`)
+	/// Storage: `TrancheInvestmentsV2::RefundedInvestments` (r:0 w:1)
+	/// Proof: `TrancheInvestmentsV2::RefundedInvestments` (`max_values`: None, `max_size`: Some(241), added: 2716, mode: `MaxEncodedLen`)
+	fn record_investment_refund() -> Weight {
+		// Proof Size summary in bytes:
+		//  Measured:  `509`
+		//  Estimated: `3694`
+		// Minimum execution time: 13_000_000 picoseconds.
+		Weight::from_parts(13_000_000, 3694)
+			.saturating_add(RocksDbWeight::get().reads(2_u64))
+			.saturating_add(RocksDbWeight::get().writes(2_u64))
 	}
 }

@@ -1,7 +1,7 @@
 use crate::{
 	AdapterValuation, Allocation, ApprovedInvestment, InvestmentApprovalInput, OrderType,
-	RequestId, RequestedInvestment, Settlement, SettlementId, TrancheSettle, WeightInfo,
-	MAX_ADAPTER_VALUATIONS, MAX_ALLOCATIONS, MAX_SETTLEMENT_REQUESTS,
+	RefundedInvestment, RequestId, RequestedInvestment, Settlement, SettlementId, TrancheSettle,
+	WeightInfo, MAX_ADAPTER_VALUATIONS, MAX_ALLOCATIONS, MAX_SETTLEMENT_REQUESTS,
 };
 use pallet_tranche_system::{
 	AdapterInspect, AdapterKey, ChainAddress, ProductId, VaultId, VaultInspect,
@@ -54,7 +54,7 @@ pub mod pallet {
 		/// Only accepted origin for every extrinsic in this pallet
 		/// (`record_investment_request`/`record_investment_approval`/
 		/// `record_investment_approvals`/`record_adapter_valuations`/
-		/// `record_settlement`). Wire as `pallet_tranche_investments::EnsureValuation`
+		/// `record_settlement`/`record_investment_refund`). Wire as `pallet_tranche_investments::EnsureValuation`
 		/// in the runtime so that only the tranche-investments precompile can
 		/// invoke them.
 		type ValuationOrigin: frame_support::traits::EnsureOrigin<Self::RuntimeOrigin>;
@@ -86,7 +86,7 @@ pub mod pallet {
 		ZeroAmount,
 		/// `record_investment_request` was called with a zero `investor_address`.
 		ZeroInvestorAddress,
-		/// `request_id` is already in use (pending or approved) for this product.
+		/// `request_id` is already in use (pending, approved or refunded) for this product.
 		DuplicateRequestId,
 		/// No pending request exists for `request_id` on this product.
 		RequestNotFound,
@@ -151,6 +151,8 @@ pub mod pallet {
 			pending_deposit_assets: U256,
 			product_nav: U256,
 		},
+		/// A pending request was refunded to its investor instead of approved.
+		InvestmentRefunded { product_id: ProductId, request_id: RequestId },
 	}
 
 	// -----------------------------------------------------------------------
@@ -160,7 +162,7 @@ pub mod pallet {
 	#[pallet::storage]
 	/// Requests recorded the moment they reach the Valuation Contract, before
 	/// any Adapter allocation. Removed on approval (moved into
-	/// `ApprovedInvestments`).
+	/// `ApprovedInvestments`) or refund (moved into `RefundedInvestments`).
 	///
 	/// Keyed by `(product_id, request_id)`, NOT `request_id` alone: each
 	/// product has its own independent Valuation Contract generating
@@ -189,6 +191,19 @@ pub mod pallet {
 		Blake2_128Concat,
 		RequestId,
 		ApprovedInvestment<BlockNumberFor<T>>,
+	>;
+
+	#[pallet::storage]
+	/// Pending requests the hub refunded instead of approving, moved here from
+	/// `RequestedInvestments` by `record_investment_refund`. Keyed by
+	/// `(product_id, request_id)` — see `RequestedInvestments`' doc comment for why.
+	pub type RefundedInvestments<T: Config> = StorageDoubleMap<
+		_,
+		Blake2_128Concat,
+		ProductId,
+		Blake2_128Concat,
+		RequestId,
+		RefundedInvestment<BlockNumberFor<T>>,
 	>;
 
 	#[pallet::storage]
@@ -303,7 +318,8 @@ pub mod pallet {
 			ensure!(!investor_address.is_zero(), Error::<T>::ZeroInvestorAddress);
 			ensure!(
 				!RequestedInvestments::<T>::contains_key(product_id, request_id)
-					&& !ApprovedInvestments::<T>::contains_key(product_id, request_id),
+					&& !ApprovedInvestments::<T>::contains_key(product_id, request_id)
+					&& !RefundedInvestments::<T>::contains_key(product_id, request_id),
 				Error::<T>::DuplicateRequestId
 			);
 
@@ -591,6 +607,35 @@ pub mod pallet {
 				pending_deposit_assets,
 				product_nav,
 			});
+			Ok(())
+		}
+
+		/// Record that a pending request was refunded to its investor instead of
+		/// approved: moves it from `RequestedInvestments` to `RefundedInvestments`.
+		/// Origin must be `ValuationOrigin`. Only a pending request can be refunded;
+		/// an approved or unknown one fails with `RequestNotFound`.
+		#[pallet::call_index(5)]
+		#[pallet::weight(<T as Config>::WeightInfo::record_investment_refund())]
+		pub fn record_investment_refund(
+			origin: OriginFor<T>,
+			product_id: ProductId,
+			request_id: RequestId,
+		) -> DispatchResult {
+			T::ValuationOrigin::ensure_origin(origin)?;
+
+			let requested = RequestedInvestments::<T>::take(product_id, request_id)
+				.ok_or(Error::<T>::RequestNotFound)?;
+			RefundedInvestments::<T>::insert(
+				product_id,
+				request_id,
+				RefundedInvestment {
+					requested,
+					recorded_at: frame_system::Pallet::<T>::block_number(),
+					timestamp: pallet_timestamp::Pallet::<T>::get(),
+				},
+			);
+
+			Self::deposit_event(Event::InvestmentRefunded { product_id, request_id });
 			Ok(())
 		}
 	}
