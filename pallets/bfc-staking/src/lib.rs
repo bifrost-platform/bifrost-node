@@ -423,7 +423,8 @@ pub struct DelayedPayout<Balance> {
 	pub round_issuance: Balance,
 	/// The total inflation paid this round to stakers
 	pub total_staking_reward: Balance,
-	/// The default validator commission rate
+	/// The default basic validator commission rate. Unused: payouts read each validator's
+	/// `AtStakeCommission` snapshot instead.
 	pub validator_commission: Perbill,
 }
 
