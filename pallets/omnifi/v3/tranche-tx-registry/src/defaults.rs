@@ -5,17 +5,18 @@
 //! (`…Bridged` for a CCCP bridge tx, `…Received` for a hook tx with no domain
 //! event of its own). Slot ids are contiguous in typical chronological order.
 //! Changing a flow means a new template version. A version that only adds
-//! optional slots after the last step (`mc-deposit` v2, `mc-redeem` v2 and v3)
-//! appends them after the previous version's ids; one that adds a step in the
-//! middle (`mc-deposit` v3) is renumbered, since an instance's stage is its
-//! highest completed main slot id.
+//! optional slots after the last step (`mc-deposit` v2, `mc-redeem` v2 and v3,
+//! `mc-redeem-sol` v2) appends them after the previous version's ids; one that
+//! adds a step in the middle (`mc-deposit` v3, `mc-deposit-sol` v2) is
+//! renumbered, since an instance's stage is its highest completed main slot id.
 //! The defaults cover products whose transfer method is CCTP or none. A
 //! product that moves assets over CCCP instead (`BRIDGE_CCCP`, e.g. one with a
 //! spoke CCTP doesn't reach) is assigned the opt-in [`mc_settle_cccp`] for its
 //! settlement flow. A product with a spoke the hub reaches over the
 //! MessageGateway instead of CCCP (Solana) is assigned the opt-in `*-sol`
-//! templates ([`mc_deposit_sol`], …) for its deposit, redeem, settlement and
-//! whitelist flows. A product with a spoke InstantSwap is assigned the opt-in
+//! templates ([`mc_deposit_sol_v2`], [`mc_redeem_sol_v2`], [`mc_settle_sol`],
+//! [`mc_whitelist_sol`]) for its deposit, redeem, settlement and whitelist
+//! flows. A product with a spoke InstantSwap is assigned the opt-in
 //! [`instant`] for the `instant` flow (no default for that flow at all).
 //! Step-by-step recorder guidance lives in
 //! `docs/tranche-tx-registry-v3/default-templates.md`.
@@ -57,6 +58,8 @@ pub const MC_REDEEM_SOL_V1: TemplateId = TemplateId { name: slug("mc-redeem-sol"
 pub const MC_SETTLE_SOL_V1: TemplateId = TemplateId { name: slug("mc-settle-sol"), version: 1 }; // 0x6d632d736574746c652d736f6c000000
 pub const MC_WHITELIST_SOL_V1: TemplateId =
 	TemplateId { name: slug("mc-whitelist-sol"), version: 1 }; // 0x6d632d77686974656c6973742d736f6c
+pub const MC_DEPOSIT_SOL_V2: TemplateId = TemplateId { name: slug("mc-deposit-sol"), version: 2 }; // 0x6d632d6465706f7369742d736f6c0000
+pub const MC_REDEEM_SOL_V2: TemplateId = TemplateId { name: slug("mc-redeem-sol"), version: 2 }; // 0x6d632d72656465656d2d736f6c000000
 /// Opt-in template for products with a spoke InstantSwap — never a default flow.
 pub const INSTANT_V1: TemplateId = TemplateId { name: slug("instant"), version: 1 }; // 0x696e7374616e74000000000000000000
 
@@ -120,10 +123,11 @@ pub fn mc_deposit_v2() -> Template {
 /// `mc-deposit` v3 and `mc-redeem` v3, all optional. The hub refunds a request
 /// it keeps carrying (`RequestRefunded`, after which the recorder closes the
 /// instance `Failed`), may re-send the message (`RefundResent`), and the
-/// REQUEST_REFUND message (kind 17, EVM spokes only) makes it claimable on the
-/// vault spoke (`RequestRefundable`) until the investor takes it back
-/// (`RefundClaimed`). Slots 9–12 land after the close; a closed instance still
-/// takes evidence.
+/// REQUEST_REFUND message (kind 17) makes it claimable on the vault spoke
+/// (`RequestRefundable`) until the investor takes it back (`RefundClaimed`).
+/// Slots 9–12 land after the close; a closed instance still takes evidence.
+/// A Solana spoke's `*-sol` v2 has them with `RefundAttested`
+/// ([`sol_refund_slots`]).
 fn refund_slots() -> [SlotDef; 5] {
 	[
 		slot(8, "RequestRefunded", false),
@@ -389,6 +393,52 @@ pub fn mc_redeem_sol() -> Template {
 	)
 }
 
+/// The owner-refund slots of the `*-sol` v2 templates, 9–14: [`refund_slots`]
+/// with `RefundAttested` right after `RefundBridged` — the REQUEST_REFUND
+/// envelope (`src` = hub, `dst` = the Solana chain, `nonce` = the hub
+/// gateway's) attested on the hub. On a Solana vault chain `RequestRefundable`
+/// is `deliver_refund` (the deposit's USDC moves to the product's refund
+/// account) and `RefundClaimed` is `claim_refund`.
+fn sol_refund_slots() -> [SlotDef; 6] {
+	[
+		slot(9, "RequestRefunded", false),
+		slot(10, "RefundResent", false),
+		slot(11, "RefundBridged", false),
+		slot(12, "RefundAttested", false),
+		slot(13, "RequestRefundable", false),
+		slot(14, "RefundClaimed", false),
+	]
+}
+
+/// [`mc_deposit_v3`] with `DepositAttested` and `RefundAttested`: v1 with
+/// `DepositCarried` before approval (5, so v1's 5–7 move up to 6–8) and the
+/// refund slots 9–14 ([`sol_refund_slots`]).
+pub fn mc_deposit_sol_v2() -> Template {
+	let mut main = vec![
+		slot(0, "DepositRequested", true),
+		slot(1, "DepositBridged", false),
+		slot(2, "DepositAttested", false),
+		slot(3, "DepositQueued", true),
+		slot(4, "BatchRouted", false),
+		slot(5, "DepositCarried", false),
+		slot(6, "DepositsApproved", true),
+		slot(7, "SettleApplied", true),
+		slot(8, "RequestClaimed", false),
+	];
+	main.extend(sol_refund_slots());
+	template(true, main, vec![])
+}
+
+/// [`mc_redeem_v3`] with `RedeemAttested` and `RefundAttested`: v1 + the
+/// refund slots 9–14 ([`sol_refund_slots`]).
+pub fn mc_redeem_sol_v2() -> Template {
+	let mut t = mc_redeem_sol();
+	for s in sol_refund_slots() {
+		t.main.force_push(s);
+	}
+	t
+}
+
 /// [`mc_settlement`] with `CollectAttested`, `ResponseAttested`,
 /// `FinalizeAttested` and the three ROUTE `*Attested`. On a Solana lane the
 /// hook slots are `deliver_collect` (`DepositGateSet`, vault chains only),
@@ -543,6 +593,8 @@ pub fn templates() -> Vec<(TemplateId, Template)> {
 		(MC_REDEEM_SOL_V1, mc_redeem_sol()),
 		(MC_SETTLE_SOL_V1, mc_settle_sol()),
 		(MC_WHITELIST_SOL_V1, mc_whitelist_sol()),
+		(MC_DEPOSIT_SOL_V2, mc_deposit_sol_v2()),
+		(MC_REDEEM_SOL_V2, mc_redeem_sol_v2()),
 		(INSTANT_V1, instant()),
 	]
 }
