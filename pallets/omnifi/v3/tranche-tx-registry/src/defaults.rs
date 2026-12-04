@@ -17,7 +17,7 @@
 //! templates ([`mc_deposit_sol_v2`], [`mc_redeem_sol_v2`], [`mc_settle_sol`],
 //! [`mc_whitelist_sol`]) for its deposit, redeem, settlement and whitelist
 //! flows. A product with a spoke InstantSwap is assigned the opt-in
-//! [`instant`] for the `instant` flow (no default for that flow at all).
+//! [`instant_v2`] for the `instant` flow (no default for that flow at all).
 //! Step-by-step recorder guidance lives in
 //! `docs/tranche-tx-registry-v3/default-templates.md`.
 
@@ -62,6 +62,7 @@ pub const MC_DEPOSIT_SOL_V2: TemplateId = TemplateId { name: slug("mc-deposit-so
 pub const MC_REDEEM_SOL_V2: TemplateId = TemplateId { name: slug("mc-redeem-sol"), version: 2 }; // 0x6d632d72656465656d2d736f6c000000
 /// Opt-in template for products with a spoke InstantSwap — never a default flow.
 pub const INSTANT_V1: TemplateId = TemplateId { name: slug("instant"), version: 1 }; // 0x696e7374616e74000000000000000000
+pub const INSTANT_V2: TemplateId = TemplateId { name: slug("instant"), version: 2 }; // 0x696e7374616e74000000000000000000
 
 fn slot(id: SlotId, name: &str, required: bool) -> SlotDef {
 	SlotDef { id, name: BoundedVec::truncate_from(name.as_bytes().to_vec()), required }
@@ -573,6 +574,16 @@ pub fn instant() -> Template {
 	template(true, vec![slot(0, "Swapped", true)], vec![])
 }
 
+/// [`instant`] with the same one slot; only the instance metadata changes.
+/// `Swapped` also covers the partner path (`InstantDepositPartner` /
+/// `InstantWithdrawPartner`, which pay a partner's wrapped token instead of
+/// the share), and the metadata appends `bytes32 partnerToken` (zero on the
+/// plain path). The version is how a reader picks the layout: an instance is
+/// pinned to the template it opened on (`Instance::template`).
+pub fn instant_v2() -> Template {
+	instant()
+}
+
 pub fn templates() -> Vec<(TemplateId, Template)> {
 	vec![
 		(MC_DEPOSIT_V1, mc_deposit()),
@@ -596,6 +607,7 @@ pub fn templates() -> Vec<(TemplateId, Template)> {
 		(MC_DEPOSIT_SOL_V2, mc_deposit_sol_v2()),
 		(MC_REDEEM_SOL_V2, mc_redeem_sol_v2()),
 		(INSTANT_V1, instant()),
+		(INSTANT_V2, instant_v2()),
 	]
 }
 
