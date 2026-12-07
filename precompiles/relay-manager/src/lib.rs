@@ -349,6 +349,8 @@ where
 		let mut relayer_states = RelayerStates::<Runtime>::default();
 
 		for relayer in pallet_relay_manager::RelayerState::<Runtime>::iter() {
+			// one read per entry
+			handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
 			let owner: Runtime::AccountId = relayer.0;
 			let state = relayer.1;
 			let mut new = RelayerState::<Runtime>::default();

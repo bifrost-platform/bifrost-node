@@ -773,6 +773,8 @@ where
 		let mut sorted_candidates = vec![];
 		let mut candidate_states = CandidateStates::<Runtime>::default();
 		for candidate in pallet_bfc_staking::CandidateInfo::<Runtime>::iter() {
+			// one read per entry
+			handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
 			let owner: Runtime::AccountId = candidate.0;
 			let state = candidate.1;
 			let is_tier_identical = match tier {
@@ -815,6 +817,8 @@ where
 		let mut sorted_candidates = vec![];
 		let mut candidate_states = CandidateStates::<Runtime>::default();
 		for candidate in pallet_bfc_staking::CandidateInfo::<Runtime>::iter() {
+			// one read per entry
+			handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
 			let owner: Runtime::AccountId = candidate.0;
 			let state = candidate.1;
 			if is_selected == state.is_selected {
