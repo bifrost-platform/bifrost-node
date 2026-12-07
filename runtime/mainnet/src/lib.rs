@@ -1497,4 +1497,13 @@ mod upgrade_tests {
 			assert_eq!(versions(), in_code);
 		});
 	}
+
+	/// RPC-driven EVM execution (`state_call` included) is capped like fc-rpc's `eth_call`.
+	#[test]
+	fn rpc_gas_limit_is_capped_at_ten_blocks() {
+		use bifrost_common_runtime::rpc_gas_limit;
+		assert_eq!(rpc_gas_limit::<Runtime>(U256::MAX), 600_000_000);
+		assert_eq!(rpc_gas_limit::<Runtime>(U256::from(600_000_001u64)), 600_000_000);
+		assert_eq!(rpc_gas_limit::<Runtime>(U256::from(21_000u64)), 21_000);
+	}
 }
