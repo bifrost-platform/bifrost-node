@@ -126,13 +126,13 @@ type SingleBlockMigrations = (
 	ClearMotionsToV5<Runtime, RelayExecutiveInstance>,
 	// Storage versions the live chain never recorded; its data is already in the in-code format.
 	pallet_offences::migration::v1::MigrateToV1<Runtime>, // also drops unused `ReportsByKindIndex`
-	BackfillStorageVersion<Runtime, ImOnline>,
-	BackfillStorageVersion<Runtime, Balances>,
-	BackfillStorageVersion<Runtime, Scheduler>,
-	BackfillStorageVersion<Runtime, Democracy>,
-	BackfillStorageVersion<Runtime, Preimage>,
-	BackfillStorageVersion<Runtime, TechnicalMembership>,
-	BackfillStorageVersion<Runtime, RelayExecutiveMembership>,
+	BackfillStorageVersion<Runtime, ImOnline, 1>,
+	BackfillStorageVersion<Runtime, Balances, 1>,
+	BackfillStorageVersion<Runtime, Scheduler, 4>,
+	BackfillStorageVersion<Runtime, Democracy, 1>,
+	BackfillStorageVersion<Runtime, Preimage, 1>,
+	BackfillStorageVersion<Runtime, TechnicalMembership, 4>,
+	BackfillStorageVersion<Runtime, RelayExecutiveMembership, 4>,
 );
 
 /// Executive: handles dispatch to the various modules.
