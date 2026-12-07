@@ -54,8 +54,10 @@ async function set_session_keys() {
   const api = await ApiPromise.create({ provider, noInitWarn: true });
 
   try {
-    // rotate session keys. this will generate a new session key pair inside your nodes chain data directory
-    const sessionKeys = (await api.rpc.author.rotateKeys()).toHex().slice(2);
+    // rotate session keys. this will generate a new session key pair inside your nodes chain data directory,
+    // together with the proof `session.setKeys` requires that the controller owns them
+    const generated = await provider.send('author_rotateKeysWithOwner', [controller.address]);
+    const sessionKeys = generated.keys.slice(2);
 
     const auraSessionKey = `0x${sessionKeys.slice(0, 64)}`;
     const granSessionKey = `0x${sessionKeys.slice(64, 128)}`;
@@ -65,7 +67,7 @@ async function set_session_keys() {
       aura: auraSessionKey,
       grandpa: granSessionKey,
       imOnline: imonSessionKey
-    }, '0x00').signAndSend(controller, { nonce: -1 }, ({ events = [], status, txHash, dispatchError }) => {
+    }, generated.proof).signAndSend(controller, { nonce: -1 }, ({ events = [], status, txHash, dispatchError }) => {
       console.log(`💤 The requested extrinsic status is "${status.type}"`);
 
       if (status.isFinalized) {
