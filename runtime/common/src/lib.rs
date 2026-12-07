@@ -27,6 +27,14 @@ use sp_core::{H160, U256};
 use sp_runtime::traits::{Dispatchable, Saturating, Zero};
 use sp_std::marker::PhantomData;
 
+/// Gas limit for RPC-driven EVM execution (`EthereumRuntimeRPCApi::call`/`create`,
+/// `DebugRuntimeApi::trace_call`): capped at `block gas limit × 10`, the default bound fc-rpc
+/// applies to `eth_call`. Enforced in the runtime so the bound holds for every caller of these
+/// runtime APIs, not only fc-rpc.
+pub fn rpc_gas_limit<T: pallet_evm::Config>(gas_limit: U256) -> u64 {
+	gas_limit.min(T::BlockGasLimit::get().saturating_mul(U256::from(10))).low_u64()
+}
+
 /// Filter for feeless EVM calls.
 ///
 /// **IMPORTANT**: This filter has two different effects depending on where it's used:
