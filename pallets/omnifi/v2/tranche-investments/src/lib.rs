@@ -2,7 +2,11 @@
 
 #[cfg(feature = "runtime-benchmarks")]
 mod benchmarking;
+#[cfg(test)]
+mod mock;
 mod pallet;
+#[cfg(test)]
+mod tests;
 pub mod weights;
 
 pub use pallet::pallet::*;
@@ -195,6 +199,19 @@ pub struct ApprovedInvestment<BlockNumber> {
 	pub recorded_at: BlockNumber,
 	/// Wall-clock companion to `recorded_at` — see `RequestedInvestment::timestamp`'s
 	/// doc comment for why this exists alongside the block number.
+	pub timestamp: u64,
+}
+
+/// A pending request the hub refunded to its investor instead of approving. Embeds the
+/// original `RequestedInvestment` in full, like `ApprovedInvestment`.
+#[derive(
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, RuntimeDebug, TypeInfo, MaxEncodedLen,
+)]
+pub struct RefundedInvestment<BlockNumber> {
+	pub requested: RequestedInvestment<BlockNumber>,
+	/// This chain's block number when `record_investment_refund` accepted this entry.
+	pub recorded_at: BlockNumber,
+	/// Wall-clock companion to `recorded_at`.
 	pub timestamp: u64,
 }
 

@@ -391,6 +391,8 @@ impl<T: Config> Pallet<T> {
 				// clean up storage items that we no longer need
 				<DelayedPayouts<T>>::remove(round_to_payout);
 				<Points<T>>::remove(round_to_payout);
+				// left only by selected validators that earned no points
+				let _ = <AtStakeCommission<T>>::clear_prefix(round_to_payout, MAX_AUTHORITIES, None);
 			}
 			// weight consumed by pay_one_validator_reward
 			result.1
@@ -483,6 +485,9 @@ impl<T: Config> Pallet<T> {
 						let at_stake = <AtStake<T>>::take(round, &c.old);
 						<AtStake<T>>::insert(round, &c.new, at_stake);
 					}
+					if let Some(commission) = <AtStakeCommission<T>>::take(round, &c.old) {
+						<AtStakeCommission<T>>::insert(round, &c.new, commission);
+					}
 				}
 			}
 		});
@@ -517,7 +522,11 @@ impl<T: Config> Pallet<T> {
 		if let Some((validator, pts)) = <AwardedPts<T>>::iter_prefix(round_to_payout).drain().next()
 		{
 			if let Some(state) = CandidateInfo::<T>::get(&validator) {
-				let validator_issuance = state.commission * payout_info.round_issuance;
+				// pay with the commission of the paid round, not the current one.
+				// `None` only for rounds that started before the snapshot existed.
+				let commission = <AtStakeCommission<T>>::take(round_to_payout, &validator)
+					.unwrap_or(state.commission);
+				let validator_issuance = commission * payout_info.round_issuance;
 
 				// compute contribution percentage from given round total points
 				let validator_contribution_pct = Perbill::from_rational(pts, total_points);
@@ -659,6 +668,7 @@ impl<T: Config> Pallet<T> {
 				total: state.voting_power,
 			};
 			<AtStake<T>>::insert(now, validator, snapshot);
+			<AtStakeCommission<T>>::insert(now, validator, state.commission);
 			state.set_is_selected(true);
 			<CandidateInfo<T>>::insert(&validator, state);
 
@@ -952,6 +962,9 @@ impl<T: Config> Pallet<T> {
 		Pallet::<T>::reset_candidate_states();
 		// pay all stakers for T::RewardPaymentDelay rounds ago
 		Self::prepare_staking_payouts(now);
+		// handle delayed commission update requests
+		// before the snapshot below, so the new rate applies from this round on
+		Self::handle_delayed_commission_sets(now);
 		// select top validator candidates for the next round
 		let (validator_count, _, total_staked) =
 			Self::update_top_candidates(now, full_validators, basic_validators);
@@ -965,8 +978,6 @@ impl<T: Config> Pallet<T> {
 		// snapshot total stake and storage state
 		<Staked<T>>::insert(now, Total::<T>::get());
 		<TotalAtStake<T>>::remove(now - 1);
-		// handle delayed commission update requests
-		Self::handle_delayed_commission_sets(now);
 		// handle delayed controller update requests
 		Self::handle_delayed_controller_sets(now);
 

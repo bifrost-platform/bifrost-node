@@ -34,15 +34,14 @@ where
 	fn get_balance(handle: &mut impl PrecompileHandle) -> EvmResult<u64> {
 		handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
 
-		let balance = pallet_blaze::Utxos::<Runtime>::iter()
-			.filter_map(|(_, utxo)| {
-				if utxo.status == UtxoStatus::Available {
-					Some(utxo.inner.amount)
-				} else {
-					None
-				}
-			})
-			.sum::<u64>();
+		let mut balance = 0u64;
+		for (_, utxo) in pallet_blaze::Utxos::<Runtime>::iter() {
+			// one read per entry
+			handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
+			if utxo.status == UtxoStatus::Available {
+				balance += utxo.inner.amount;
+			}
+		}
 		Ok(balance)
 	}
 
@@ -69,8 +68,8 @@ where
 		handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
 
 		let authority_id = Runtime::AddressMapping::into_account_id(authority_id.0);
-		let address: BoundedBitcoinAddress =
-			BoundedVec::try_from(address.as_bytes().to_vec()).map_err(|_| revert("invalid address"))?;
+		let address: BoundedBitcoinAddress = BoundedVec::try_from(address.as_bytes().to_vec())
+			.map_err(|_| revert("invalid address"))?;
 		let utxo_hash =
 			H256::from_slice(keccak_256(&Encode::encode(&(txid, vout, amount, address))).as_ref());
 

@@ -18,14 +18,25 @@ const B: u64 = 84532;
 const C: u64 = 421614;
 
 // slot ids of the default templates (docs/tranche-tx-registry-v3/default-templates.md)
+// `mc-deposit` v3 (the default); v1/v2 share 0–3 and have approval 4,
+// `SettleApplied` 5, v2 `RequestClaimed` 6
 mod dep {
 	pub const REQUESTED: u8 = 0;
 	pub const BRIDGED: u8 = 1;
 	pub const QUEUED: u8 = 2;
 	pub const BATCH_ROUTED: u8 = 3;
-	pub const APPROVED: u8 = 4;
-	pub const SETTLE_APPLIED: u8 = 5;
-	pub const CLAIMED: u8 = 6; // v2
+	pub const CARRIED: u8 = 4;
+	pub const APPROVED: u8 = 5;
+	pub const SETTLE_APPLIED: u8 = 6;
+	pub const CLAIMED: u8 = 7;
+}
+// refund slots, the same ids in `mc-deposit` v3 and `mc-redeem` v3
+mod refund {
+	pub const REFUNDED: u8 = 8;
+	pub const RESENT: u8 = 9;
+	pub const BRIDGED: u8 = 10;
+	pub const REFUNDABLE: u8 = 11;
+	pub const CLAIMED: u8 = 12;
 }
 mod red {
 	pub const REQUESTED: u8 = 0;
@@ -256,8 +267,8 @@ fn genesis_seeds_default_templates_and_flows() {
 			assert!(Templates::<Test>::contains_key(id));
 		}
 		let mc = DefaultFlows::<Test>::get(ProductModel::Multichain);
-		assert_eq!(mc.get(&FLOW_DEPOSIT), Some(&MC_DEPOSIT_V2));
-		assert_eq!(mc.get(&FLOW_REDEEM), Some(&MC_REDEEM_V2));
+		assert_eq!(mc.get(&FLOW_DEPOSIT), Some(&MC_DEPOSIT_V3));
+		assert_eq!(mc.get(&FLOW_REDEEM), Some(&MC_REDEEM_V3));
 		assert_eq!(mc.get(&FLOW_RECEIVE), Some(&RECEIVE_V1));
 		let sc = DefaultFlows::<Test>::get(ProductModel::SingleChain);
 		assert_eq!(sc.get(&FLOW_SETTLEMENT), Some(&SC_SETTLEMENT_V1));
@@ -326,6 +337,35 @@ fn genesis_seeds_default_templates_and_flows() {
 			assert_eq!(
 				Templates::<Test>::get(v2).unwrap().main_required_count,
 				Templates::<Test>::get(v1).unwrap().main_required_count
+			);
+		}
+
+		// v3 = v2 + optional slots (deposit: `DepositCarried` before approval, so
+		// renumbered) + the same refund slots 8–12; the required set is unchanged
+		let refund_slots = [
+			(8, "RequestRefunded"),
+			(9, "RefundResent"),
+			(10, "RefundBridged"),
+			(11, "RequestRefundable"),
+			(12, "RefundClaimed"),
+		];
+		let renumbered = |v2: Vec<(u8, String, bool)>, carried_at: usize| {
+			let mut want: Vec<_> = v2.into_iter().map(|(_, n, r)| (n, r)).collect();
+			want.insert(carried_at, ("DepositCarried".into(), false));
+			want.into_iter()
+				.enumerate()
+				.map(|(i, (n, r))| (i as u8, n, r))
+				.collect::<Vec<_>>()
+		};
+		for (v2, v3, mut want) in [
+			(MC_DEPOSIT_V2, MC_DEPOSIT_V3, renumbered(names(MC_DEPOSIT_V2), 4)),
+			(MC_REDEEM_V2, MC_REDEEM_V3, names(MC_REDEEM_V2)),
+		] {
+			want.extend(refund_slots.map(|(id, name)| (id, name.into(), false)));
+			assert_eq!(names(v3), want);
+			assert_eq!(
+				Templates::<Test>::get(v3).unwrap().main_required_count,
+				Templates::<Test>::get(v2).unwrap().main_required_count
 			);
 		}
 	});
@@ -982,6 +1022,82 @@ fn request_claimed_lands_on_completed_requests_sharing_one_claim_tx() {
 	});
 }
 
+/// A deposit the hub keeps carrying is refunded by the owner: the hub refund tx
+/// is recorded and the instance closed `Failed`, and the spoke side (bridge,
+/// refundable, claim) lands on the closed instance. Redeems use the same slot ids.
+#[test]
+fn refunded_request_closes_failed_and_takes_the_spoke_evidence() {
+	new_test_ext().execute_with(|| {
+		assign_multichain();
+		let r = key(1);
+		let s = |n: u8| (FLOW_SETTLEMENT, key(0x50 + n));
+		assert_ok!(rec(FLOW_DEPOSIT, r, dep::REQUESTED, B, tx(1)).investor().send());
+		assert_ok!(rec(FLOW_DEPOSIT, r, dep::QUEUED, HUB, tx(2)).send());
+		assert_ok!(rec(FLOW_DEPOSIT, r, dep::CARRIED, HUB, tx(3)).link(s(1)).send());
+		assert_ok!(rec(FLOW_DEPOSIT, r, dep::CARRIED, HUB, tx(4)).link(s(2)).send());
+		assert_eq!(slot(FLOW_DEPOSIT, r, Lane::Main, dep::CARRIED).attempts.len(), 2);
+
+		assert_ok!(rec(FLOW_DEPOSIT, r, refund::REFUNDED, HUB, tx(5)).send());
+		assert_ok!(Registry::close_instance(
+			recorder(),
+			PID,
+			FLOW_DEPOSIT,
+			r,
+			CloseOutcome::Failed
+		));
+		assert_ok!(rec(FLOW_DEPOSIT, r, refund::RESENT, HUB, tx(6)).send());
+		assert_ok!(rec(FLOW_DEPOSIT, r, refund::BRIDGED, B, tx(7)).send());
+		assert_ok!(rec(FLOW_DEPOSIT, r, refund::BRIDGED, B, tx(8)).send());
+		assert_ok!(rec(FLOW_DEPOSIT, r, refund::REFUNDABLE, B, tx(9)).send());
+		assert_ok!(rec(FLOW_DEPOSIT, r, refund::CLAIMED, B, tx(10)).send());
+
+		let i = instance(FLOW_DEPOSIT, r);
+		assert_eq!((i.status, i.main_done), (InstanceStatus::Failed, 2));
+		assert_eq!(i.links.to_vec(), vec![s(1), s(2)]);
+		assert_eq!(slot(FLOW_DEPOSIT, r, Lane::Main, refund::BRIDGED).attempts.len(), 2);
+		assert!(slot(FLOW_DEPOSIT, r, Lane::Main, refund::CLAIMED).completed);
+		assert_eq!(active(FLOW_DEPOSIT), (vec![], 0));
+		assert_eq!(closed_events(), vec![(r, CloseOutcome::Failed)]);
+
+		let r = key(2);
+		assert_ok!(rec(FLOW_REDEEM, r, red::REQUESTED, B, tx(11)).investor().send());
+		assert_ok!(rec(FLOW_REDEEM, r, red::QUEUED, HUB, tx(12)).send());
+		assert_ok!(rec(FLOW_REDEEM, r, red::CARRIED, HUB, tx(13)).link(s(1)).send());
+		assert_ok!(rec(FLOW_REDEEM, r, refund::REFUNDED, HUB, tx(14)).send());
+		assert_ok!(Registry::close_instance(recorder(), PID, FLOW_REDEEM, r, CloseOutcome::Failed));
+		assert_ok!(rec(FLOW_REDEEM, r, refund::REFUNDABLE, B, tx(15)).send());
+		assert_ok!(rec(FLOW_REDEEM, r, refund::CLAIMED, B, tx(16)).send());
+		assert_eq!(instance(FLOW_REDEEM, r).status, InstanceStatus::Failed);
+
+		// a carried deposit that is approved later moves on past the carry
+		let r = key(4);
+		assert_ok!(rec(FLOW_DEPOSIT, r, dep::REQUESTED, B, tx(19)).investor().send());
+		assert_ok!(rec(FLOW_DEPOSIT, r, dep::QUEUED, HUB, tx(20)).send());
+		assert_ok!(rec(FLOW_DEPOSIT, r, dep::CARRIED, HUB, tx(21)).link(s(1)).send());
+		assert_eq!(instance(FLOW_DEPOSIT, r).main_stage, Some(dep::CARRIED));
+		assert_ok!(rec(FLOW_DEPOSIT, r, dep::APPROVED, HUB, tx(22)).link(s(2)).send());
+		assert_ok!(rec(FLOW_DEPOSIT, r, dep::SETTLE_APPLIED, B, tx(23)).send());
+		let i = instance(FLOW_DEPOSIT, r);
+		assert_eq!(
+			(i.status, i.main_stage),
+			(InstanceStatus::Completed, Some(dep::SETTLE_APPLIED))
+		);
+
+		// a request still on v2 has no refund slots: the recorder only closes it
+		assert_ok!(Registry::assign_flow(
+			RuntimeOrigin::root(),
+			PID,
+			FLOW_DEPOSIT,
+			Some(MC_DEPOSIT_V2)
+		));
+		assert_ok!(rec(FLOW_DEPOSIT, key(3), dep::REQUESTED, B, tx(17)).investor().send());
+		assert_noop!(
+			rec(FLOW_DEPOSIT, key(3), refund::REFUNDED, HUB, tx(18)).send(),
+			Error::<Test>::UnknownSlot
+		);
+	});
+}
+
 #[test]
 fn closed_instance_counters_stay_frozen() {
 	new_test_ext().execute_with(|| {
@@ -1228,6 +1344,41 @@ fn instant_swap_is_opt_in_and_completes_in_one_record() {
 }
 
 #[test]
+fn instant_v2_keeps_the_slot_and_pins_each_swap_to_its_version() {
+	new_test_ext().execute_with(|| {
+		// same steps as v1 — only the metadata layout differs, so the pinned version is what
+		// tells a reader whether `partnerToken` follows `fee`
+		assert_eq!(Templates::<Test>::get(INSTANT_V2), Templates::<Test>::get(INSTANT_V1));
+		for model in [ProductModel::Multichain, ProductModel::SingleChain] {
+			assert!(!DefaultFlows::<Test>::get(model).contains_key(&FLOW_INSTANT));
+		}
+		assign_multichain();
+		assert_ok!(Registry::assign_flow(
+			RuntimeOrigin::root(),
+			PID,
+			FLOW_INSTANT,
+			Some(INSTANT_V1)
+		));
+		assert_ok!(rec(FLOW_INSTANT, key(1), 0, A, tx(1)).investor().scope(vault()).send());
+		// a live product moves to v2 by reassignment; swaps recorded before stay v1
+		assert_ok!(Registry::assign_flow(
+			RuntimeOrigin::root(),
+			PID,
+			FLOW_INSTANT,
+			Some(INSTANT_V2)
+		));
+		assert_ok!(rec(FLOW_INSTANT, key(2), 0, A, tx(2)).investor().scope(vault()).send());
+		assert_eq!(instance(FLOW_INSTANT, key(1)).template, INSTANT_V1);
+		assert_eq!(instance(FLOW_INSTANT, key(2)).template, INSTANT_V2);
+		assert_eq!(instance(FLOW_INSTANT, key(2)).status, InstanceStatus::Completed);
+		assert_eq!(
+			LatestByScope::<Test>::get((investor(), PID, FLOW_INSTANT, vault())),
+			Some(key(2))
+		);
+	});
+}
+
+#[test]
 fn cccp_settlement_waits_for_every_relayed_arrival() {
 	new_test_ext().execute_with(|| {
 		assign_multichain();
@@ -1393,8 +1544,22 @@ fn solana_templates_are_their_mc_counterparts_plus_attested_slots() {
 				.map(|(_, at, name, required)| (at, name, required))
 				.collect::<Vec<_>>()
 		};
-		let solana = [MC_DEPOSIT_SOL_V1, MC_REDEEM_SOL_V1, MC_SETTLE_SOL_V1, MC_WHITELIST_SOL_V1];
-		let counterparts = [MC_DEPOSIT_V2, MC_REDEEM_V2, MC_SETTLEMENT_V1, MC_WHITELIST_V1];
+		let solana = [
+			MC_DEPOSIT_SOL_V1,
+			MC_REDEEM_SOL_V1,
+			MC_SETTLE_SOL_V1,
+			MC_WHITELIST_SOL_V1,
+			MC_DEPOSIT_SOL_V2,
+			MC_REDEEM_SOL_V2,
+		];
+		let counterparts = [
+			MC_DEPOSIT_V2,
+			MC_REDEEM_V2,
+			MC_SETTLEMENT_V1,
+			MC_WHITELIST_V1,
+			MC_DEPOSIT_V3,
+			MC_REDEEM_V3,
+		];
 		for (sol, mc) in solana.into_iter().zip(counterparts) {
 			// an optional `<message>Attested` right after every `<message>Bridged`
 			let want: Vec<_> = steps(mc)
@@ -1529,6 +1694,126 @@ fn solana_product_records_signatures_and_attestations() {
 		assert_eq!((i.status, i.lane_count), (InstanceStatus::Completed, 5));
 		let applied = slot(FLOW_SETTLEMENT, s, sub(set::FINALIZE, SOL), sol::SETTLE_APPLIED);
 		assert_eq!(applied.attempts[0].tx.tx_hash.len(), 64);
+	});
+}
+
+/// `*-sol` v2 serves a product with an EVM vault (`B`, CCCP) and a Solana vault.
+/// A Solana deposit and redeem the hub keeps carrying are refunded by the owner:
+/// the REQUEST_REFUND message is attested on the hub, then Solana
+/// `deliver_refund` and `claim_refund` land on the closed instance. On the same
+/// templates an EVM deposit completes and another is refunded over CCCP, filling
+/// `*Bridged` and leaving `*Attested` empty — and the Solana ones the reverse.
+#[test]
+fn sol_v2_records_evm_and_solana_requests_of_one_product() {
+	// `mc-deposit-sol` v2 / `mc-redeem-sol` v2 (the refund ids are the same in both)
+	const DEP_REQUESTED: u8 = 0;
+	const DEP_BRIDGED: u8 = 1;
+	const DEP_ATTESTED: u8 = 2;
+	const DEP_QUEUED: u8 = 3;
+	const DEP_CARRIED: u8 = 5;
+	const DEP_APPROVED: u8 = 6;
+	const DEP_SETTLE_APPLIED: u8 = 7;
+	const DEP_CLAIMED: u8 = 8;
+	const REFUND_BRIDGED: u8 = 11;
+	const RED_REQUESTED: u8 = 0;
+	const RED_QUEUED: u8 = 3;
+	const RED_CARRIED: u8 = 4;
+	const REFUNDED: u8 = 9;
+	const RESENT: u8 = 10;
+	const REFUND_ATTESTED: u8 = 12;
+	const REFUNDABLE: u8 = 13;
+	const CLAIMED: u8 = 14;
+	new_test_ext().execute_with(|| {
+		frame_support::storage::unhashed::put(
+			&mock_chain_key(SOL),
+			&crate::ChainInfo { address_len: 32, tx_hash_len: 64 },
+		);
+		assign_multichain();
+		for (flow, template) in [(FLOW_DEPOSIT, MC_DEPOSIT_SOL_V2), (FLOW_REDEEM, MC_REDEEM_SOL_V2)]
+		{
+			assert_ok!(Registry::assign_flow(RuntimeOrigin::root(), PID, flow, Some(template)));
+		}
+		let s = (FLOW_SETTLEMENT, key(0x72));
+
+		let d = key(1);
+		assert_ok!(rec(FLOW_DEPOSIT, d, DEP_REQUESTED, SOL, sig(1)).investor().send());
+		assert_eq!(instance(FLOW_DEPOSIT, d).template, MC_DEPOSIT_SOL_V2);
+		assert_ok!(rec(FLOW_DEPOSIT, d, DEP_ATTESTED, HUB, tx(2)).send());
+		assert_ok!(rec(FLOW_DEPOSIT, d, DEP_QUEUED, HUB, tx(3)).send());
+		assert_ok!(rec(FLOW_DEPOSIT, d, DEP_CARRIED, HUB, tx(4)).link(s).send());
+		assert_ok!(rec(FLOW_DEPOSIT, d, REFUNDED, HUB, tx(5)).send());
+		assert_ok!(Registry::close_instance(
+			recorder(),
+			PID,
+			FLOW_DEPOSIT,
+			d,
+			CloseOutcome::Failed
+		));
+		assert_ok!(rec(FLOW_DEPOSIT, d, RESENT, HUB, tx(6)).send());
+		assert_ok!(rec(FLOW_DEPOSIT, d, REFUND_ATTESTED, HUB, tx(7)).send());
+		assert_ok!(rec(FLOW_DEPOSIT, d, REFUNDABLE, SOL, sig(8)).send());
+		assert_ok!(rec(FLOW_DEPOSIT, d, CLAIMED, SOL, sig(9)).send());
+		let i = instance(FLOW_DEPOSIT, d);
+		assert_eq!((i.status, i.main_done), (InstanceStatus::Failed, 2));
+		assert_eq!(i.links.to_vec(), vec![s]);
+		let claimed = slot(FLOW_DEPOSIT, d, Lane::Main, CLAIMED);
+		assert!(claimed.completed);
+		assert_eq!(claimed.attempts[0].tx.tx_hash.len(), 64);
+
+		let r = key(2);
+		assert_ok!(rec(FLOW_REDEEM, r, RED_REQUESTED, SOL, sig(10)).investor().send());
+		assert_eq!(instance(FLOW_REDEEM, r).template, MC_REDEEM_SOL_V2);
+		assert_ok!(rec(FLOW_REDEEM, r, RED_QUEUED, HUB, tx(11)).send());
+		assert_ok!(rec(FLOW_REDEEM, r, RED_CARRIED, HUB, tx(12)).link(s).send());
+		assert_ok!(rec(FLOW_REDEEM, r, REFUNDED, HUB, tx(13)).send());
+		assert_ok!(Registry::close_instance(recorder(), PID, FLOW_REDEEM, r, CloseOutcome::Failed));
+		assert_ok!(rec(FLOW_REDEEM, r, REFUND_ATTESTED, HUB, tx(14)).send());
+		assert_ok!(rec(FLOW_REDEEM, r, REFUNDABLE, SOL, sig(15)).send());
+		assert_ok!(rec(FLOW_REDEEM, r, CLAIMED, SOL, sig(16)).send());
+		assert_eq!(instance(FLOW_REDEEM, r).status, InstanceStatus::Failed);
+		assert!(slot(FLOW_REDEEM, r, Lane::Main, CLAIMED).completed);
+		assert!(slot(FLOW_DEPOSIT, d, Lane::Main, REFUND_BRIDGED).attempts.is_empty());
+
+		// EVM deposits of the same product: one completes, one is refunded over CCCP
+		let e1 = key(3);
+		assert_ok!(rec(FLOW_DEPOSIT, e1, DEP_REQUESTED, B, tx(20)).investor().send());
+		assert_eq!(instance(FLOW_DEPOSIT, e1).template, MC_DEPOSIT_SOL_V2);
+		assert_ok!(rec(FLOW_DEPOSIT, e1, DEP_BRIDGED, HUB, tx(21)).send());
+		assert_ok!(rec(FLOW_DEPOSIT, e1, DEP_QUEUED, HUB, tx(22)).send());
+		assert_ok!(rec(FLOW_DEPOSIT, e1, DEP_APPROVED, HUB, tx(23)).send());
+		assert_ok!(rec(FLOW_DEPOSIT, e1, DEP_SETTLE_APPLIED, B, tx(24)).send());
+		assert_ok!(rec(FLOW_DEPOSIT, e1, DEP_CLAIMED, B, tx(25)).send());
+		assert_eq!(instance(FLOW_DEPOSIT, e1).status, InstanceStatus::Completed);
+		assert!(slot(FLOW_DEPOSIT, e1, Lane::Main, DEP_ATTESTED).attempts.is_empty());
+
+		let e2 = key(4);
+		assert_ok!(rec(FLOW_DEPOSIT, e2, DEP_REQUESTED, B, tx(30)).investor().send());
+		assert_ok!(rec(FLOW_DEPOSIT, e2, DEP_BRIDGED, HUB, tx(31)).send());
+		assert_ok!(rec(FLOW_DEPOSIT, e2, DEP_QUEUED, HUB, tx(32)).send());
+		assert_ok!(rec(FLOW_DEPOSIT, e2, DEP_CARRIED, HUB, tx(33)).link(s).send());
+		assert_ok!(rec(FLOW_DEPOSIT, e2, REFUNDED, HUB, tx(34)).send());
+		assert_ok!(Registry::close_instance(
+			recorder(),
+			PID,
+			FLOW_DEPOSIT,
+			e2,
+			CloseOutcome::Failed
+		));
+		assert_ok!(rec(FLOW_DEPOSIT, e2, REFUND_BRIDGED, B, tx(35)).send());
+		assert_ok!(rec(FLOW_DEPOSIT, e2, REFUNDABLE, B, tx(36)).send());
+		assert_ok!(rec(FLOW_DEPOSIT, e2, CLAIMED, B, tx(37)).send());
+		assert!(slot(FLOW_DEPOSIT, e2, Lane::Main, CLAIMED).completed);
+		assert!(slot(FLOW_DEPOSIT, e2, Lane::Main, REFUND_ATTESTED).attempts.is_empty());
+
+		assert_eq!(
+			closed_events(),
+			vec![
+				(d, CloseOutcome::Failed),
+				(r, CloseOutcome::Failed),
+				(e1, CloseOutcome::Completed),
+				(e2, CloseOutcome::Failed)
+			]
+		);
 	});
 }
 

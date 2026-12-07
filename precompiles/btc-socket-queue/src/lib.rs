@@ -67,10 +67,12 @@ where
 	fn unsigned_psbts(handle: &mut impl PrecompileHandle) -> EvmResult<Vec<UnboundedBytes>> {
 		handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
 
-		let psbts: Vec<UnboundedBytes> =
-			pallet_btc_socket_queue::PendingRequests::<Runtime>::iter()
-				.map(|(_, request)| UnboundedBytes::from(request.unsigned_psbt))
-				.collect();
+		let mut psbts: Vec<UnboundedBytes> = vec![];
+		for (_, request) in pallet_btc_socket_queue::PendingRequests::<Runtime>::iter() {
+			// one read per entry
+			handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
+			psbts.push(UnboundedBytes::from(request.unsigned_psbt));
+		}
 		Ok(psbts)
 	}
 
@@ -80,10 +82,12 @@ where
 	fn finalized_psbts(handle: &mut impl PrecompileHandle) -> EvmResult<Vec<UnboundedBytes>> {
 		handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
 
-		let psbts: Vec<UnboundedBytes> =
-			pallet_btc_socket_queue::FinalizedRequests::<Runtime>::iter()
-				.map(|(_, request)| UnboundedBytes::from(request.finalized_psbt))
-				.collect();
+		let mut psbts: Vec<UnboundedBytes> = vec![];
+		for (_, request) in pallet_btc_socket_queue::FinalizedRequests::<Runtime>::iter() {
+			// one read per entry
+			handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
+			psbts.push(UnboundedBytes::from(request.finalized_psbt));
+		}
 		Ok(psbts)
 	}
 
@@ -93,13 +97,14 @@ where
 	fn rollback_psbts(handle: &mut impl PrecompileHandle) -> EvmResult<Vec<UnboundedBytes>> {
 		handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
 
-		let psbts: Vec<UnboundedBytes> =
-			pallet_btc_socket_queue::RollbackRequests::<Runtime>::iter()
-				.filter_map(|(_, request)| match request.is_approved {
-					true => None,
-					false => Some(UnboundedBytes::from(request.unsigned_psbt)),
-				})
-				.collect();
+		let mut psbts: Vec<UnboundedBytes> = vec![];
+		for (_, request) in pallet_btc_socket_queue::RollbackRequests::<Runtime>::iter() {
+			// one read per entry
+			handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
+			if !request.is_approved {
+				psbts.push(UnboundedBytes::from(request.unsigned_psbt));
+			}
+		}
 		Ok(psbts)
 	}
 
