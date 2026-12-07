@@ -124,12 +124,12 @@ type SingleBlockMigrations = (
 	ClearMotionsToV5<Runtime, RelayExecutiveInstance>,
 	// Storage versions the live chain never recorded; its data is already in the in-code format.
 	pallet_offences::migration::v1::MigrateToV1<Runtime>, // also drops unused `ReportsByKindIndex`
-	BackfillStorageVersion<Runtime, ImOnline>,
-	BackfillStorageVersion<Runtime, Balances>,
-	BackfillStorageVersion<Runtime, Scheduler>,
-	BackfillStorageVersion<Runtime, Democracy>,
-	BackfillStorageVersion<Runtime, Preimage>,
-	BackfillStorageVersion<Runtime, RelayExecutiveMembership>,
+	BackfillStorageVersion<Runtime, ImOnline, 1>,
+	BackfillStorageVersion<Runtime, Balances, 1>,
+	BackfillStorageVersion<Runtime, Scheduler, 4>,
+	BackfillStorageVersion<Runtime, Democracy, 1>,
+	BackfillStorageVersion<Runtime, Preimage, 1>,
+	BackfillStorageVersion<Runtime, RelayExecutiveMembership, 4>,
 );
 
 /// Executive: handles dispatch to the various modules.
@@ -1461,6 +1461,21 @@ mod upgrade_tests {
 
 			SingleBlockMigrations::on_runtime_upgrade();
 			assert_eq!(versions(), in_code);
+		});
+	}
+
+	/// A backfill entry left in place once its pallet's in-code version moved on records nothing,
+	/// so the pallet's own migration to the new version still runs.
+	#[test]
+	fn stale_backfill_is_a_no_op() {
+		use bifrost_common_runtime::migrations::BackfillStorageVersion;
+		use frame_support::traits::{GetStorageVersion, OnRuntimeUpgrade, StorageVersion};
+		sp_io::TestExternalities::default().execute_with(|| {
+			StorageVersion::new(2).put::<Scheduler>();
+			BackfillStorageVersion::<Runtime, Scheduler, 3>::on_runtime_upgrade(); // in-code is 4
+			assert_eq!(Scheduler::on_chain_storage_version(), 2);
+			BackfillStorageVersion::<Runtime, Scheduler, 4>::on_runtime_upgrade();
+			assert_eq!(Scheduler::on_chain_storage_version(), 4);
 		});
 	}
 

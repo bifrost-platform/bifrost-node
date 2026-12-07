@@ -28,25 +28,28 @@ impl<T: pallet_collective::Config<I>, I: 'static> OnRuntimeUpgrade for ClearMoti
 	}
 }
 
-/// Records pallet `P`'s in-code storage version when the on-chain one is behind, without touching
-/// any data.
+/// Records storage version `V` for pallet `P` when the on-chain one is behind, without touching any
+/// data.
 ///
-/// Only for pallets whose upstream migrations were never run although their data is already in the
-/// in-code format (checked against live state before use). Never lowers a version.
-pub struct BackfillStorageVersion<T, P>(PhantomData<(T, P)>);
+/// Only for pallets whose upstream migrations were never run although their data is already in
+/// version `V`'s format (checked against live state before use). Never lowers a version.
+///
+/// A no-op once `P`'s in-code version is no longer `V`: a stale entry must not record a later
+/// version and so make that version's upstream migration skip.
+pub struct BackfillStorageVersion<T, P, const V: u16>(PhantomData<(T, P)>);
 
-impl<T, P> OnRuntimeUpgrade for BackfillStorageVersion<T, P>
+impl<T, P, const V: u16> OnRuntimeUpgrade for BackfillStorageVersion<T, P, V>
 where
 	T: frame_system::Config,
 	P: GetStorageVersion<InCodeStorageVersion = StorageVersion> + PalletInfoAccess,
 {
 	fn on_runtime_upgrade() -> Weight {
 		let db = T::DbWeight::get();
-		let in_code = P::in_code_storage_version();
-		if P::on_chain_storage_version() >= in_code {
+		let target = StorageVersion::new(V);
+		if P::in_code_storage_version() != target || P::on_chain_storage_version() >= target {
 			return db.reads(1);
 		}
-		in_code.put::<P>();
+		target.put::<P>();
 		db.reads_writes(1, 1)
 	}
 }
