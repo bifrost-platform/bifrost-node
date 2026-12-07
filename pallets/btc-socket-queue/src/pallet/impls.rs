@@ -605,21 +605,13 @@ where
 		target: T::AccountId,
 		calldata: &str,
 	) -> Result<UnboundedBytes, DispatchError> {
-		let info = <T as pallet_evm::Config>::Runner::call(
+		// read-only: rolled back after execution, so the caller's nonce and any state change
+		// made by the target do not persist
+		let info = <T as pallet_evm::Config>::Runner::view_call(
 			source.into(),
 			target.into(),
 			hex::decode(calldata).map_err(|_| Error::<T>::InvalidCalldata)?,
-			U256::zero(),
 			CALL_GAS_LIMIT,
-			None,
-			None,
-			None,
-			vec![],
-			vec![],
-			false,
-			true,
-			None,
-			None,
 			<T as pallet_evm::Config>::config(),
 		)
 		.map_err(|_| Error::<T>::InvalidCalldata)?;

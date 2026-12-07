@@ -596,6 +596,19 @@ pub mod pallet {
 	>;
 
 	#[pallet::storage]
+	/// Snapshot of validator commission rate at the start of the round. The round's rewards are
+	/// paid with this rate, so a commission change only applies to rounds that start after it.
+	pub type AtStakeCommission<T: Config> = StorageDoubleMap<
+		_,
+		Twox64Concat,
+		RoundIndex,
+		Twox64Concat,
+		T::AccountId,
+		Perbill,
+		OptionQuery,
+	>;
+
+	#[pallet::storage]
 	/// Snapshot of the network state at the start of the round
 	pub type TotalAtStake<T: Config> =
 		StorageMap<_, Twox64Concat, RoundIndex, TotalSnapshot<BalanceOf<T>>, OptionQuery>;

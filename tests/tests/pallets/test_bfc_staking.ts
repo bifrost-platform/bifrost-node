@@ -721,6 +721,88 @@ describeDevNode('pallet_bfc_staking - validator commission', (context) => {
   });
 });
 
+describeDevNode('pallet_bfc_staking - commission snapshot', (context) => {
+  const keyring = new Keyring({ type: 'ethereum' });
+  const alith = keyring.addFromUri(TEST_CONTROLLERS[0].private);
+  const charleth = keyring.addFromUri(TEST_CONTROLLERS[2].private);
+
+  const FULL_COMMISSION = 1_000_000_000; // 100% in Perbill
+
+  let snapshotRound = 0;
+  let initialCommission = 0;
+
+  // nominator rewards are minted one validator per block, so give the payouts a few blocks
+  const jumpPastPayouts = async (round: number) => {
+    await jumpToRound(context, round);
+    for (let i = 0; i < 3; i++) {
+      await context.createBlock();
+    }
+  };
+
+  const awardedTokens = async () => {
+    const rawState: any = await context.polkadotApi.query.bfcStaking.nominatorState(charleth.address);
+    return new BigNumber(rawState.unwrap().awardedTokens.toString());
+  };
+
+  before('should nominate and enter the round snapshot', async function () {
+    this.timeout(20000);
+
+    const stake = new BigNumber(DEFAULT_STAKING_AMOUNT).dividedBy(10);
+    await context.polkadotApi.tx.bfcStaking
+      .nominate(alith.address, stake.toFixed(), 0, 0)
+      .signAndSend(charleth);
+    await context.createBlock();
+
+    const rawCurrentRound: any = await context.polkadotApi.query.bfcStaking.round();
+    snapshotRound = rawCurrentRound.currentRoundIndex.toNumber() + 1;
+    await jumpPastPayouts(snapshotRound);
+  });
+
+  it('should snapshot the validator commission at round start', async function () {
+    const rawCandidateState: any = await context.polkadotApi.query.bfcStaking.candidateInfo(alith.address);
+    initialCommission = rawCandidateState.unwrap().commission.toNumber();
+    expect(initialCommission).lessThan(FULL_COMMISSION);
+
+    const rawSnapshot: any = await context.polkadotApi.query.bfcStaking.atStakeCommission(snapshotRound, alith.address);
+    expect(rawSnapshot.unwrap().toNumber()).equal(initialCommission);
+  });
+
+  it('should pay the round with its own commission after a mid-round raise', async function () {
+    this.timeout(20000);
+
+    await context.polkadotApi.tx.bfcStaking
+      .setValidatorCommission(FULL_COMMISSION)
+      .signAndSend(alith);
+    await context.createBlock();
+
+    const awardedBefore = await awardedTokens();
+    await jumpPastPayouts(snapshotRound + 1);
+
+    // the raise applies from the next round on
+    const rawCandidateState: any = await context.polkadotApi.query.bfcStaking.candidateInfo(alith.address);
+    expect(rawCandidateState.unwrap().commission.toNumber()).equal(FULL_COMMISSION);
+    const rawNextSnapshot: any = await context.polkadotApi.query.bfcStaking.atStakeCommission(snapshotRound + 1, alith.address);
+    expect(rawNextSnapshot.unwrap().toNumber()).equal(FULL_COMMISSION);
+
+    // the round the raise was requested in is still paid with the old commission
+    const rawPaidSnapshot: any = await context.polkadotApi.query.bfcStaking.atStakeCommission(snapshotRound, alith.address);
+    expect(rawPaidSnapshot.isNone).equal(true);
+    const awardedAfter = await awardedTokens();
+    expect(awardedAfter.isGreaterThan(awardedBefore)).equal(true);
+  });
+
+  it('should pay the next round with the raised commission', async function () {
+    this.timeout(20000);
+
+    const awardedBefore = await awardedTokens();
+    await jumpPastPayouts(snapshotRound + 2);
+
+    // a 100% commission leaves nothing for nominators
+    const awardedAfter = await awardedTokens();
+    expect(awardedAfter.toFixed()).equal(awardedBefore.toFixed());
+  });
+});
+
 describeDevNode('pallet_bfc_staking - validator selection', (context) => {
   const keyring = new Keyring({ type: 'ethereum' });
   const alith = keyring.addFromUri(TEST_CONTROLLERS[0].private);

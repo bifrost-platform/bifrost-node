@@ -28,6 +28,8 @@ pub(crate) const SELECTOR_LOG_ADAPTER_VALUATIONS_RECORDED: [u8; 32] = keccak256!
 );
 pub(crate) const SELECTOR_LOG_TRANCHE_SETTLEMENT_RECORDED: [u8; 32] =
 	keccak256!("TrancheSettlementRecorded(uint64,uint256,uint256,uint256)");
+pub(crate) const SELECTOR_LOG_INVESTMENT_REFUNDED: [u8; 32] =
+	keccak256!("InvestmentRefunded(uint64,bytes32)");
 
 // ---------------------------------------------------------------------------
 // interface.sol struct <-> tuple mappings
@@ -363,6 +365,36 @@ where
 		Ok(())
 	}
 
+	/// Record that a pending request was refunded instead of approved. See
+	/// `pallet_tranche_investments_v2::record_investment_refund`'s doc comment.
+	#[precompile::public("record_investment_refund(uint64,bytes32)")]
+	fn record_investment_refund(
+		handle: &mut impl PrecompileHandle,
+		product_id: ProductId,
+		request_id: H256,
+	) -> EvmResult {
+		let caller = handle.context().caller;
+		ensure_caller_is_valuation::<Runtime>(handle, product_id, caller)?;
+
+		let call = InvestmentsCall::<Runtime>::record_investment_refund { product_id, request_id };
+		RuntimeHelper::<Runtime>::try_dispatch(
+			handle,
+			pallet_tranche_investments_v2::Origin::Valuation.into(),
+			call,
+			0,
+		)?;
+
+		let event = log1(
+			handle.context().address,
+			SELECTOR_LOG_INVESTMENT_REFUNDED,
+			solidity::encode_event_data((product_id, request_id)),
+		);
+		handle.record_log_costs(&[&event])?;
+		event.record(handle)?;
+
+		Ok(())
+	}
+
 	/// Read a product's current settlement_id — the value most recently passed to
 	/// `record_settlement`. Zero if the product has never settled yet.
 	///
@@ -430,12 +462,12 @@ where
 		Ok(ids)
 	}
 
-	/// Read a single request's current state — pending or approved.
+	/// Read a single request's current state — pending, approved or refunded.
 	///
 	/// @param product_id The product the request belongs to
 	/// @param request_id The request to look up
 	/// @return investor, vault_chain_id, vault, amount, settlement_id, order_type, status
-	/// (status: 0 = pending, 1 = approved)
+	/// (status: 0 = pending, 1 = approved, 2 = refunded)
 	#[precompile::public("get_request(uint64,bytes32)")]
 	#[precompile::view]
 	fn get_request(
@@ -459,6 +491,7 @@ where
 				0u8,
 			));
 		}
+		handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
 		if let Some(approved) = pallet_tranche_investments_v2::ApprovedInvestments::<Runtime>::get(
 			product_id, request_id,
 		) {
@@ -471,6 +504,21 @@ where
 				approved.settlement_id,
 				encode_order_type(requested.order_type),
 				1u8,
+			));
+		}
+		handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
+		if let Some(refunded) = pallet_tranche_investments_v2::RefundedInvestments::<Runtime>::get(
+			product_id, request_id,
+		) {
+			let requested = &refunded.requested;
+			return Ok((
+				requested.investor_address,
+				requested.vault.chain_id,
+				requested.vault.vault_address,
+				requested.amount,
+				requested.settlement_id,
+				encode_order_type(requested.order_type),
+				2u8,
 			));
 		}
 		Err(revert("request not found"))
