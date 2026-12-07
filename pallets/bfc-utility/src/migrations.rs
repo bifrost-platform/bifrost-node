@@ -154,7 +154,7 @@ pub mod v2 {
 	use super::*;
 	use frame_support::traits::Get;
 
-	#[derive(Clone, Encode, Decode, RuntimeDebug, TypeInfo)]
+	#[derive(Clone, Encode, Decode, Debug, TypeInfo)]
 	pub struct OldProposal<AccountId> {
 		pub who: AccountId,
 		pub proposal_hex: String,

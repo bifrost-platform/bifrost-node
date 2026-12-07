@@ -5,6 +5,7 @@ mod precompiles;
 mod self_contained_call;
 
 pub mod extensions;
+pub mod migrations;
 
 use frame_support::{
 	dispatch::{GetDispatchInfo, PostDispatchInfo},

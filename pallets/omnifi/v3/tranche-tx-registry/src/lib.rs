@@ -51,7 +51,7 @@ pub use bp_tranche::{
 use parity_scale_codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
 use scale_info::TypeInfo;
 use sp_core::{ConstU32, H256};
-use sp_runtime::{BoundedVec, RuntimeDebug};
+use sp_runtime::BoundedVec;
 
 /// `EnsureOrigin` that accepts only a signed origin from this pallet's own
 /// [`pallet::pallet::TxRecorder`]. For a runtime that carries v3 alone (no v1
@@ -199,7 +199,7 @@ pub type BatchKeys = BoundedVec<InstanceKey, ConstU32<MAX_BATCH_INSTANCES>>;
 	Eq,
 	PartialOrd,
 	Ord,
-	RuntimeDebug,
+	Debug,
 	TypeInfo,
 	MaxEncodedLen,
 )]
@@ -209,15 +209,7 @@ pub struct TemplateId {
 }
 
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct SlotDef {
 	pub id: SlotId,
@@ -232,15 +224,7 @@ pub struct SlotDef {
 }
 
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct TrackDef {
 	pub name: SlotName,
@@ -250,15 +234,7 @@ pub struct TrackDef {
 }
 
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct Template {
 	/// Whether an instance belongs to an investor (indexed in
@@ -310,7 +286,7 @@ impl Template {
 	DecodeWithMemTracking,
 	PartialEq,
 	Eq,
-	RuntimeDebug,
+	Debug,
 	TypeInfo,
 	MaxEncodedLen,
 )]
@@ -333,7 +309,7 @@ pub enum ProductModel {
 	Eq,
 	PartialOrd,
 	Ord,
-	RuntimeDebug,
+	Debug,
 	TypeInfo,
 	MaxEncodedLen,
 )]
@@ -350,7 +326,7 @@ pub enum Lane {
 	DecodeWithMemTracking,
 	PartialEq,
 	Eq,
-	RuntimeDebug,
+	Debug,
 	TypeInfo,
 	MaxEncodedLen,
 )]
@@ -369,7 +345,7 @@ pub enum InstanceStatus {
 	DecodeWithMemTracking,
 	PartialEq,
 	Eq,
-	RuntimeDebug,
+	Debug,
 	TypeInfo,
 	MaxEncodedLen,
 )]
@@ -388,15 +364,7 @@ impl From<CloseOutcome> for InstanceStatus {
 }
 
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct Instance<BlockNumber> {
 	/// Pinned at open — later reassignment of the product's flow doesn't
@@ -421,15 +389,7 @@ pub struct Instance<BlockNumber> {
 }
 
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 	Default,
 )]
 pub struct LaneState {
@@ -441,15 +401,7 @@ pub struct LaneState {
 }
 
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct Attempt<BlockNumber> {
 	/// Where the attested tx actually ran — may differ from the lane's chain
@@ -466,15 +418,7 @@ pub struct Attempt<BlockNumber> {
 }
 
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 	Default,
 )]
 pub struct SlotRecord<BlockNumber> {

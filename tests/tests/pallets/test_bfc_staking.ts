@@ -2,6 +2,7 @@ import BigNumber from 'bignumber.js';
 import { expect } from 'chai';
 
 import { Keyring } from '@polkadot/api';
+import { hexToU8a, stringToU8a, u8aConcat, u8aToHex } from '@polkadot/util';
 
 import {
   AMOUNT_FACTOR, DEFAULT_STAKING_AMOUNT, MIN_BASIC_CANDIDATE_STAKING_AMOUNT,
@@ -16,6 +17,17 @@ import { describeDevNode } from '../set_dev_node';
 import { jumpToRound } from '../utils';
 
 const DEFAULT_ROUND_LENGTH = 40;
+
+// `session.setKeys` proof for `SESSION_KEYS[index]` registered by `TEST_CONTROLLERS[index]`: every key
+// signs `"POP_" ++ owner`, in `SessionKeys` order (aura, grandpa, im_online). These keys are derived
+// from the controller's private key, and the aura key doubles as the im_online key.
+function sessionKeysProof(index: number): string {
+  const { private: seed, public: owner } = TEST_CONTROLLERS[index];
+  const statement = u8aConcat(stringToU8a('POP_'), hexToU8a(owner));
+  const aura = new Keyring({ type: 'sr25519' }).addFromUri(seed);
+  const grandpa = new Keyring({ type: 'ed25519' }).addFromUri(seed);
+  return u8aToHex(u8aConcat(aura.sign(statement), grandpa.sign(statement), aura.sign(statement)));
+}
 
 describeDevNode('pallet_bfc_staking - set controller', (context) => {
   const keyring = new Keyring({ type: 'ethereum' });
@@ -345,7 +357,7 @@ describeDevNode('pallet_bfc_staking - validator tier', (context) => {
       imOnline: SESSION_KEYS[1].aura,
     };
     await context.polkadotApi.tx.session
-      .setKeys(keys, '0x00')
+      .setKeys(keys, sessionKeysProof(1))
       .signAndSend(baltathar, { nonce: -1 });
     await context.createBlock();
   });
@@ -994,7 +1006,7 @@ describeDevNode('pallet_bfc_staking - join candidates', (context) => {
       imOnline: SESSION_KEYS[1].aura,
     };
     await context.polkadotApi.tx.session
-      .setKeys(keys, '0x00')
+      .setKeys(keys, sessionKeysProof(1))
       .signAndSend(baltathar, { nonce: -1 });
     await context.createBlock();
 
@@ -1046,7 +1058,7 @@ describeDevNode('pallet_bfc_staking - join candidates', (context) => {
       imOnline: SESSION_KEYS[2].aura,
     };
     await context.polkadotApi.tx.session
-      .setKeys(keys, '0x00')
+      .setKeys(keys, sessionKeysProof(2))
       .signAndSend(charleth, { nonce: -1 });
     await context.createBlock();
 
@@ -1093,7 +1105,7 @@ describeDevNode('pallet_bfc_staking - join candidates', (context) => {
       imOnline: SESSION_KEYS[4].aura,
     };
     await context.polkadotApi.tx.session
-      .setKeys(keys, '0x00')
+      .setKeys(keys, sessionKeysProof(4))
       .signAndSend(ethan, { nonce: -1 });
     await context.createBlock();
 
@@ -1152,7 +1164,7 @@ describeDevNode('pallet_bfc_staking - join candidates', (context) => {
       imOnline: SESSION_KEYS[5].aura,
     };
     await context.polkadotApi.tx.session
-      .setKeys(keys, '0x00')
+      .setKeys(keys, sessionKeysProof(5))
       .signAndSend(faith, { nonce: -1 });
     await context.createBlock();
 
@@ -1206,7 +1218,7 @@ describeDevNode('pallet_bfc_staking - join candidates', (context) => {
       imOnline: SESSION_KEYS[3].aura,
     };
     await context.polkadotApi.tx.session
-      .setKeys(keys, '0x00')
+      .setKeys(keys, sessionKeysProof(3))
       .signAndSend(dorothy, { nonce: -1 });
     await context.createBlock();
 
@@ -1284,7 +1296,7 @@ describeDevNode('pallet_bfc_staking - session keys', (context) => {
       imOnline: SESSION_KEYS[1].aura,
     };
     await context.polkadotApi.tx.session
-      .setKeys(keys, '0x00')
+      .setKeys(keys, sessionKeysProof(1))
       .signAndSend(baltathar, { nonce: -1 });
     await context.createBlock();
 
@@ -1326,7 +1338,7 @@ describeDevNode('pallet_bfc_staking - candidate stake management', (context) => 
       imOnline: SESSION_KEYS[1].aura,
     };
     await context.polkadotApi.tx.session
-      .setKeys(keys, '0x00')
+      .setKeys(keys, sessionKeysProof(1))
       .signAndSend(baltathar, { nonce: -1 });
     await context.createBlock();
   });
@@ -1510,7 +1522,7 @@ describeDevNode('pallet_bfc_staking - candidate stake management', (context) => 
       imOnline: SESSION_KEYS[2].aura,
     };
     await context.polkadotApi.tx.session
-      .setKeys(keys, '0x00')
+      .setKeys(keys, sessionKeysProof(2))
       .signAndSend(charleth, { nonce: -1 });
     await context.createBlock();
 
@@ -1600,7 +1612,7 @@ describeDevNode('pallet_bfc_staking - candidate leave', (context) => {
       imOnline: SESSION_KEYS[1].aura,
     };
     await context.polkadotApi.tx.session
-      .setKeys(keys, '0x00')
+      .setKeys(keys, sessionKeysProof(1))
       .signAndSend(baltathar, { nonce: -1 });
     await context.createBlock();
   });

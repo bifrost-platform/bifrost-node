@@ -34,7 +34,7 @@ impl BenchmarkHelper for () {
 use parity_scale_codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
 use scale_info::TypeInfo;
 use sp_core::{ConstU32, H256, U256};
-use sp_runtime::{BoundedVec, RuntimeDebug};
+use sp_runtime::BoundedVec;
 use sp_std::marker::PhantomData;
 
 // ---------------------------------------------------------------------------
@@ -102,7 +102,7 @@ pub use pallet_tranche_system::MAX_SETTLEMENT_REQUESTS;
 	DecodeWithMemTracking,
 	PartialEq,
 	Eq,
-	RuntimeDebug,
+	Debug,
 	TypeInfo,
 	MaxEncodedLen,
 )]
@@ -118,7 +118,7 @@ pub enum OrderType {
 /// A deposit/redeem request as recorded the moment it reaches the Valuation
 /// Contract, before any Adapter allocation has happened.
 #[derive(
-	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, RuntimeDebug, TypeInfo, MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct RequestedInvestment<BlockNumber> {
 	pub product_id: ProductId,
@@ -149,7 +149,7 @@ pub struct RequestedInvestment<BlockNumber> {
 /// One slice of an approved request: `amount` was allocated to the
 /// MultichainAdapter identified by `adapter`.
 #[derive(
-	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, RuntimeDebug, TypeInfo, MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct Allocation {
 	pub adapter: AdapterKey,
@@ -165,7 +165,7 @@ pub struct Allocation {
 /// per-entry input shape distinct from the stored `Allocation`/
 /// `ApprovedInvestment` types.
 #[derive(
-	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, RuntimeDebug, TypeInfo, MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct InvestmentApprovalInput {
 	pub request_id: RequestId,
@@ -179,7 +179,7 @@ pub struct InvestmentApprovalInput {
 /// `vault`, `investor_address`, the original `amount`, `order_type`, and the
 /// request-time `settlement_id` all remain reachable via `requested`.
 #[derive(
-	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, RuntimeDebug, TypeInfo, MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct ApprovedInvestment<BlockNumber> {
 	pub requested: RequestedInvestment<BlockNumber>,
@@ -205,7 +205,7 @@ pub struct ApprovedInvestment<BlockNumber> {
 /// A pending request the hub refunded to its investor instead of approving. Embeds the
 /// original `RequestedInvestment` in full, like `ApprovedInvestment`.
 #[derive(
-	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, RuntimeDebug, TypeInfo, MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct RefundedInvestment<BlockNumber> {
 	pub requested: RequestedInvestment<BlockNumber>,
@@ -225,7 +225,7 @@ pub struct RefundedInvestment<BlockNumber> {
 /// record format) rather than this pallet's usual snake_case — see that
 /// struct's doc comment.
 #[derive(
-	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, RuntimeDebug, TypeInfo, MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct AdapterValuation {
 	/// EVM chain ID the adapter lives on — combined with `adapter`, this is
@@ -246,7 +246,7 @@ pub struct AdapterValuation {
 
 /// One asset held by an Adapter as of its valuation cutoff.
 #[derive(
-	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, RuntimeDebug, TypeInfo, MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct AssetPosition {
 	/// Asset's token address on the parent `AdapterValuation`'s `chain_id`
@@ -281,7 +281,7 @@ pub struct AssetPosition {
 /// one yield source; this is a tranche's own Senior principal claim) —
 /// neither can substitute for the other.
 #[derive(
-	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, RuntimeDebug, TypeInfo, MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct TrancheSettle {
 	pub vault: VaultId,
@@ -309,7 +309,7 @@ pub struct TrancheSettle {
 /// reject a real settlement for any product whose tranches, summed across
 /// chains, exceed it.
 #[derive(
-	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, RuntimeDebug, TypeInfo, MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct Settlement<BlockNumber> {
 	pub tranches:

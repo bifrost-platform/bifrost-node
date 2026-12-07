@@ -70,8 +70,10 @@ async function setNode() {
 
   const AMOUNT_FACTOR = 10 ** 18;
 
-  // rotate session keys. this will generate a new session key pair inside your nodes chain data directory
-  const sessionKeys = (await api.rpc.author.rotateKeys()).toHex().slice(2);
+  // rotate session keys. this will generate a new session key pair inside your nodes chain data directory,
+  // together with the proof `session.setKeys` requires that the controller owns them
+  const generated = await provider.send('author_rotateKeysWithOwner', [controller.address]);
+  const sessionKeys = generated.keys.slice(2);
   const auraSessionKey = `0x${sessionKeys.slice(0, 64)}`;
   const granSessionKey = `0x${sessionKeys.slice(64, 128)}`;
   const imonSessionKey = `0x${sessionKeys.slice(128)}`;
@@ -88,7 +90,7 @@ async function setNode() {
   };
 
   // insert session key
-  const tx01 = await api.tx.session.setKeys(payload, '0x00').signAndSend(controller, { nonce: -1 });
+  const tx01 = await api.tx.session.setKeys(payload, generated.proof).signAndSend(controller, { nonce: -1 });
 
   console.log(`[*] insert session key = ${tx01}`);
 

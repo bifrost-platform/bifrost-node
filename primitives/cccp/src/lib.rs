@@ -6,7 +6,7 @@ pub mod traits;
 use ethabi_decode::{ParamKind, Token};
 use parity_scale_codec::{Decode, Encode};
 use scale_info::TypeInfo;
-use sp_core::{RuntimeDebug, H160, H256, U256};
+use sp_core::{H160, H256, U256};
 use sp_std::{boxed::Box, vec, vec::Vec};
 
 /// Length unbounded bytes type.
@@ -16,7 +16,7 @@ pub type UnboundedBytes = Vec<u8>;
 pub const SOCKET_GET_REQUEST_FUNCTION_SELECTOR: &str = "8dac2204";
 
 /// The `SocketMessage`'s request ID.
-#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, RuntimeDebug)]
+#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, Debug)]
 pub struct RequestID {
 	/// The source chain.
 	pub chain: UnboundedBytes,
@@ -42,7 +42,7 @@ impl TryFrom<Vec<Token>> for RequestID {
 }
 
 /// The `SocketMessage`'s instruction.
-#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, RuntimeDebug)]
+#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, Debug)]
 pub struct Instruction {
 	/// The destination chain.
 	pub chain: UnboundedBytes,
@@ -65,7 +65,7 @@ impl TryFrom<Vec<Token>> for Instruction {
 }
 
 /// The `SocketMessage`'s params.
-#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, RuntimeDebug)]
+#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, Debug)]
 pub struct TaskParams {
 	/// The source chain token index.
 	pub token_idx0: UnboundedBytes,
@@ -100,7 +100,7 @@ impl TryFrom<Vec<Token>> for TaskParams {
 }
 
 /// The `UserRequest`.
-#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, RuntimeDebug)]
+#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, Debug)]
 pub struct UserRequest {
 	/// The instruction code.
 	pub ins_code: Instruction,
@@ -133,7 +133,7 @@ impl UserRequest {
 }
 
 /// The `SocketMessage`.
-#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, RuntimeDebug)]
+#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, Debug)]
 pub struct SocketMessage {
 	/// The request ID.
 	pub req_id: RequestID,

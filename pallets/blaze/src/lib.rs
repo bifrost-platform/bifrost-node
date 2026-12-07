@@ -20,7 +20,7 @@ use bp_btc_relay::{
 use bp_staking::MAX_AUTHORITIES;
 use parity_scale_codec::{Decode, DecodeWithMemTracking, Encode};
 use scale_info::TypeInfo;
-use sp_core::{ConstU32, RuntimeDebug, H256};
+use sp_core::{ConstU32, H256};
 use sp_runtime::BoundedVec;
 use sp_std::vec::Vec;
 
@@ -46,7 +46,7 @@ macro_rules! log {
 	};
 }
 
-#[derive(Eq, PartialEq, Clone, Encode, Decode, DecodeWithMemTracking, RuntimeDebug, TypeInfo)]
+#[derive(Eq, PartialEq, Clone, Encode, Decode, DecodeWithMemTracking, Debug, TypeInfo)]
 /// The status of a UTXO.
 pub enum UtxoStatus {
 	/// The UTXO is not confirmed.
@@ -59,7 +59,7 @@ pub enum UtxoStatus {
 	Used,
 }
 
-#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, RuntimeDebug)]
+#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, Debug)]
 /// A UTXO with its status and voters.
 pub struct Utxo<AccountId> {
 	/// The UTXO information.
@@ -79,7 +79,7 @@ impl<AccountId: PartialEq + Clone + sp_std::fmt::Debug> Utxo<AccountId> {
 	}
 }
 
-#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, RuntimeDebug)]
+#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, Debug)]
 /// A bundle of TXOs with their voters.
 pub struct BTCTransaction<AccountId> {
 	/// Bundled and sorted UTXO hashes.
@@ -97,7 +97,7 @@ impl<AccountId: PartialEq + Clone + sp_std::fmt::Debug> BTCTransaction<AccountId
 	}
 }
 
-#[derive(Encode, Decode, DecodeWithMemTracking, Clone, PartialEq, Eq, RuntimeDebug, TypeInfo)]
+#[derive(Encode, Decode, DecodeWithMemTracking, Clone, PartialEq, Eq, Debug, TypeInfo)]
 /// A submission of UTXOs.
 pub struct UtxoSubmission<AccountId> {
 	/// The authority id.
@@ -106,7 +106,7 @@ pub struct UtxoSubmission<AccountId> {
 	pub utxos: Vec<UtxoInfo>,
 }
 
-#[derive(Encode, Decode, DecodeWithMemTracking, Clone, PartialEq, Eq, RuntimeDebug, TypeInfo)]
+#[derive(Encode, Decode, DecodeWithMemTracking, Clone, PartialEq, Eq, Debug, TypeInfo)]
 /// A submission of txid which is broadcasted.
 pub struct BroadcastSubmission<AccountId> {
 	/// The authority id.
@@ -115,7 +115,7 @@ pub struct BroadcastSubmission<AccountId> {
 	pub txid: H256,
 }
 
-#[derive(Encode, Decode, DecodeWithMemTracking, Clone, PartialEq, Eq, RuntimeDebug, TypeInfo)]
+#[derive(Encode, Decode, DecodeWithMemTracking, Clone, PartialEq, Eq, Debug, TypeInfo)]
 /// A submission of a fee rate.
 pub struct FeeRateSubmission<AccountId, BlockNumber> {
 	/// The authority id.
@@ -128,7 +128,7 @@ pub struct FeeRateSubmission<AccountId, BlockNumber> {
 	pub deadline: BlockNumber,
 }
 
-#[derive(Encode, Decode, DecodeWithMemTracking, Clone, PartialEq, Eq, RuntimeDebug, TypeInfo)]
+#[derive(Encode, Decode, DecodeWithMemTracking, Clone, PartialEq, Eq, Debug, TypeInfo)]
 /// A submission of Socket messages.
 pub struct SocketMessagesSubmission<AccountId> {
 	/// The authority id.

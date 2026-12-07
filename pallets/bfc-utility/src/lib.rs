@@ -11,7 +11,7 @@ use parity_scale_codec::{Decode, Encode};
 use scale_info::TypeInfo;
 
 use scale_info::prelude::string::String;
-use sp_runtime::RuntimeDebug;
+
 use sp_std::prelude::*;
 
 pub type BalanceOf<T> =
@@ -36,7 +36,7 @@ macro_rules! log {
 /// Used for release versioning upto v2_0_0.
 ///
 /// Obsolete from v3. Keeping around to make encoding/decoding of old migration code easier.
-#[derive(Encode, Decode, Clone, Copy, PartialEq, Eq, RuntimeDebug, TypeInfo, MaxEncodedLen)]
+#[derive(Encode, Decode, Clone, Copy, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen)]
 /// A value placed in storage that represents the current version of the BFC Utility storage. This
 /// value is used by the `on_runtime_upgrade` logic to determine whether we run storage migration
 /// logic.
@@ -51,7 +51,7 @@ impl Default for Releases {
 	}
 }
 
-#[derive(Clone, Encode, Decode, RuntimeDebug, TypeInfo)]
+#[derive(Clone, Encode, Decode, Debug, TypeInfo)]
 /// The information of a general proposal
 pub struct Proposal {
 	/// The hexadecimal hash of the proposal data

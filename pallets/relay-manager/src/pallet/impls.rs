@@ -201,7 +201,7 @@ where
 					phantom: PhantomData,
 				};
 				if let Err(e) = T::ReportUnresponsiveness::report_offence(vec![], offence) {
-					sp_runtime::print(e);
+					log::warn!(target: crate::LOG_TARGET, "failed to report unresponsiveness offence: {:?}", e);
 				}
 			}
 			Self::deposit_event(Event::<T>::SomeOffline { offline: offenders.clone() });

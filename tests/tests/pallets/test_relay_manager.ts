@@ -331,11 +331,13 @@ describeDevNode('pallet_relay_manager - relayer kick out', (context) => {
       'http://localhost:9934',
       {
         'jsonrpc': '2.0',
-        'method': 'author_rotateKeys',
+        'method': 'author_rotateKeysWithOwner',
+        'params': [baltathar.address],
         'id': 1,
       },
     );
-    const sessionKey = response.data.result.slice(2);
+    const { keys: generatedKeys, proof } = response.data.result;
+    const sessionKey = generatedKeys.slice(2);
     const auraSessionKey = `0x${sessionKey.slice(0, 64)}`;
     const granSessionKey = `0x${sessionKey.slice(64, 128)}`;
     const imonlineSessionKey = `0x${sessionKey.slice(128)}`;
@@ -349,7 +351,7 @@ describeDevNode('pallet_relay_manager - relayer kick out', (context) => {
       grandpa: granSessionKey,
       imOnline: imonlineSessionKey,
     };
-    await context.polkadotApi.tx.session.setKeys(keys, '0x00').signAndSend(baltathar, { nonce: -1 });
+    await context.polkadotApi.tx.session.setKeys(keys, proof).signAndSend(baltathar, { nonce: -1 });
     await context.createBlock();
   });
 
@@ -502,11 +504,13 @@ describeDevNode('pallet_relay_manager - leave request cancelled', (context) => {
       'http://localhost:9934',
       {
         'jsonrpc': '2.0',
-        'method': 'author_rotateKeys',
+        'method': 'author_rotateKeysWithOwner',
+        'params': [baltathar.address],
         'id': 1,
       },
     );
-    const sessionKey = response.data.result.slice(2);
+    const { keys: generatedKeys, proof } = response.data.result;
+    const sessionKey = generatedKeys.slice(2);
     const auraSessionKey = `0x${sessionKey.slice(0, 64)}`;
     const granSessionKey = `0x${sessionKey.slice(64, 128)}`;
     const imonlineSessionKey = `0x${sessionKey.slice(128)}`;
@@ -520,7 +524,7 @@ describeDevNode('pallet_relay_manager - leave request cancelled', (context) => {
       grandpa: granSessionKey,
       imOnline: imonlineSessionKey,
     };
-    await context.polkadotApi.tx.session.setKeys(keys, '0x00').signAndSend(baltathar, { nonce: -1 });
+    await context.polkadotApi.tx.session.setKeys(keys, proof).signAndSend(baltathar, { nonce: -1 });
     await context.createBlock();
   });
 
@@ -674,11 +678,13 @@ describeDevNode('pallet_relay_manager - set kicked out relayer address', (contex
       'http://localhost:9934',
       {
         'jsonrpc': '2.0',
-        'method': 'author_rotateKeys',
+        'method': 'author_rotateKeysWithOwner',
+        'params': [baltathar.address],
         'id': 1,
       },
     );
-    const sessionKey = response.data.result.slice(2);
+    const { keys: generatedKeys, proof } = response.data.result;
+    const sessionKey = generatedKeys.slice(2);
     const auraSessionKey = `0x${sessionKey.slice(0, 64)}`;
     const granSessionKey = `0x${sessionKey.slice(64, 128)}`;
     const imonlineSessionKey = `0x${sessionKey.slice(128)}`;
@@ -692,7 +698,7 @@ describeDevNode('pallet_relay_manager - set kicked out relayer address', (contex
       grandpa: granSessionKey,
       imOnline: imonlineSessionKey,
     };
-    await context.polkadotApi.tx.session.setKeys(keys, '0x00').signAndSend(baltathar, { nonce: -1 });
+    await context.polkadotApi.tx.session.setKeys(keys, proof).signAndSend(baltathar, { nonce: -1 });
     await context.createBlock();
   });
 
