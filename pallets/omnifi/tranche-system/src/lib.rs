@@ -16,7 +16,7 @@ pub use weights::WeightInfo;
 use parity_scale_codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
 use scale_info::TypeInfo;
 use sp_core::{ConstU32, H160, U256};
-use sp_runtime::{BoundedBTreeMap, BoundedVec, DispatchResult, RuntimeDebug};
+use sp_runtime::{BoundedBTreeMap, BoundedVec, DispatchResult};
 use sp_std::marker::PhantomData;
 
 // ---------------------------------------------------------------------------
@@ -170,7 +170,7 @@ pub fn is_permissionless_product_id(product_id: ProductId) -> bool {
 	Eq,
 	Ord,
 	PartialOrd,
-	RuntimeDebug,
+	Debug,
 	TypeInfo,
 	MaxEncodedLen,
 )]
@@ -196,7 +196,7 @@ pub struct VaultId {
 /// `Error::VaultBoundToDifferentProduct`. See `Vaults`' own storage doc
 /// comment (pallet/mod.rs) for the full rationale.
 #[derive(
-	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, RuntimeDebug, TypeInfo, MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct VaultRegistration {
 	/// The product this `VaultId` is permanently bound to — set once, at
@@ -232,7 +232,7 @@ pub struct VaultRegistration {
 	Eq,
 	Ord,
 	PartialOrd,
-	RuntimeDebug,
+	Debug,
 	TypeInfo,
 	MaxEncodedLen,
 )]
@@ -261,7 +261,7 @@ pub mod legacy {
 		Eq,
 		Ord,
 		PartialOrd,
-		RuntimeDebug,
+		Debug,
 		TypeInfo,
 		MaxEncodedLen,
 	)]
@@ -280,7 +280,7 @@ pub mod legacy {
 		Eq,
 		Ord,
 		PartialOrd,
-		RuntimeDebug,
+		Debug,
 		TypeInfo,
 		MaxEncodedLen,
 	)]
@@ -328,7 +328,7 @@ pub mod legacy {
 	DecodeWithMemTracking,
 	PartialEq,
 	Eq,
-	RuntimeDebug,
+	Debug,
 	TypeInfo,
 	MaxEncodedLen,
 )]
@@ -346,7 +346,7 @@ pub enum CrudAction {
 /// computed on-node (the Hub Valuation Contract does it off-chain), so `apr`
 /// here is stored config only, not a basis for on-chain compounding.
 #[derive(
-	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, RuntimeDebug, TypeInfo, MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub enum TrancheType {
 	/// Residual (junior) tranche — no fixed APR, receives the waterfall residual.
@@ -374,7 +374,7 @@ pub enum TrancheType {
 /// onto `Vec::insert`/`Vec::remove` at the target position within that one
 /// chain's own list, so there's no separate ordering value to keep in sync.
 #[derive(
-	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, RuntimeDebug, TypeInfo, MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct Tranche {
 	pub tranche_type: TrancheType,
@@ -410,7 +410,7 @@ pub struct Tranche {
 /// no product-wide Senior/Junior ordering to enforce in the first place.
 /// Mirrors interface.sol's `TrancheInput`.
 #[derive(
-	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, RuntimeDebug, TypeInfo, MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct TrancheInput {
 	pub priority: u8,
@@ -432,7 +432,7 @@ pub struct TrancheInput {
 /// there's no single product-scoped "Borrower" role to delegate to — this is
 /// the source of truth instead.
 #[derive(
-	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, RuntimeDebug, TypeInfo, MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub enum SourceType {
 	/// Backed by an off-chain RWA loan book. Borrow/repay bookkeeping for
@@ -456,7 +456,7 @@ pub enum SourceType {
 /// NFT collateral backing an OffchainSource adapter's loan book, scoped
 /// per-adapter.
 #[derive(
-	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, RuntimeDebug, TypeInfo, MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct CollateralAsset {
 	/// The EVM chain `nft_contract` is deployed on — not necessarily Bifrost.
@@ -479,7 +479,7 @@ pub struct CollateralAsset {
 /// address) in its parent's `adapters` map — no `chain_id` of its own, since a
 /// nested adapter always lives on its parent MultichainAdapter's chain.
 #[derive(
-	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, RuntimeDebug, TypeInfo, MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct AdapterInfo {
 	pub source_type: SourceType,
@@ -508,7 +508,7 @@ pub struct AdapterInfo {
 /// `set_multichain_adapters` in interface.sol for why this is a full-array
 /// replace rather than single-entity add/remove/update.
 #[derive(
-	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, RuntimeDebug, TypeInfo, MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct MultichainAdapterInfo {
 	pub weight_bps: u16,
@@ -524,7 +524,7 @@ pub struct MultichainAdapterInfo {
 // ---------------------------------------------------------------------------
 
 #[derive(
-	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, RuntimeDebug, TypeInfo, MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct ValuationInfo {
 	/// The product's denomination asset — its token address on the Hub chain.
@@ -576,7 +576,7 @@ pub struct ValuationInfo {
 /// settlement fields — a cross-chain leg always takes more than one block, so
 /// there's structurally no such thing as multichain `Sync`).
 #[derive(
-	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, RuntimeDebug, TypeInfo, MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub enum SettlementMode {
 	/// Request and settlement happen atomically, in the same transaction —
@@ -621,7 +621,7 @@ pub type ChainTranches = BoundedVec<Tranche, ConstU32<MAX_TRANCHES_PER_CHAIN>>;
 /// settle against via cross-chain bridging — see `SingleChainProductDetails`
 /// for the alternative, entirely-single-chain model.
 #[derive(
-	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, RuntimeDebug, TypeInfo, MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct MultichainProductDetails {
 	pub valuation: ValuationInfo,
@@ -664,7 +664,7 @@ pub struct MultichainProductDetails {
 /// break that already-shipped interface just to share code with this new,
 /// unrelated path. A parallel type costs nothing and touches none of that.
 #[derive(
-	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, RuntimeDebug, TypeInfo, MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct SingleChainValuationInfo {
 	/// The product's denomination asset, on the product's `chain_id`. Same
@@ -693,7 +693,7 @@ pub struct SingleChainValuationInfo {
 /// mirrors `pallet-tranche-investments`' interface and plays that role
 /// locally — this pallet only stores its address, it does not talk to it.
 #[derive(
-	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, RuntimeDebug, TypeInfo, MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct SingleChainProductDetails {
 	pub valuation: SingleChainValuationInfo,
@@ -735,7 +735,7 @@ pub struct SingleChainProductDetails {
 /// (extrinsics, precompile view functions) match on the variant they expect
 /// and reject the other with `Error::WrongProductType`.
 #[derive(
-	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, RuntimeDebug, TypeInfo, MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub enum ProductDetails {
 	Multichain(MultichainProductDetails),
@@ -796,7 +796,7 @@ impl ProductDetails {
 	DecodeWithMemTracking,
 	PartialEq,
 	Eq,
-	RuntimeDebug,
+	Debug,
 	TypeInfo,
 	MaxEncodedLen,
 )]

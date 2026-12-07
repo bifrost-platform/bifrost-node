@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 
 # build dev raw chain spec
-./target/release/bifrost-node build-spec --chain dev --raw --disable-default-bootnode > ./specs/bifrost-dev.json
+./target/release/bifrost-node export-chain-spec --chain dev --raw > ./specs/bifrost-dev.json

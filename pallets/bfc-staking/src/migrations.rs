@@ -296,7 +296,7 @@ pub mod v4 {
 	#[storage_alias]
 	pub type MinTotalSelected<T: Config> = StorageValue<Pallet<T>, u32, ValueQuery>;
 
-	// #[derive(Clone, Encode, Decode, RuntimeDebug, TypeInfo)]
+	// #[derive(Clone, Encode, Decode, Debug, TypeInfo)]
 	// /// Nominator state
 	// pub struct OrderedSetNominator<AccountId, Balance> {
 	// 	pub id: AccountId,
@@ -509,7 +509,7 @@ pub mod v2 {
 	use super::*;
 	use frame_support::traits::Get;
 
-	// #[derive(Clone, Encode, Decode, RuntimeDebug, TypeInfo)]
+	// #[derive(Clone, Encode, Decode, Debug, TypeInfo)]
 	// pub struct OldNominator<AccountId, Balance> {
 	// 	pub id: AccountId,
 	// 	pub nominations: OrderedSet<Bond<AccountId, Balance>>,

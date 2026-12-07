@@ -13,7 +13,7 @@ use bp_staking::MAX_AUTHORITIES;
 use frame_support::traits::Currency;
 use parity_scale_codec::{Decode, DecodeWithMemTracking, Encode};
 use scale_info::TypeInfo;
-use sp_core::{ConstU32, RuntimeDebug, H160, H256, U256};
+use sp_core::{ConstU32, H160, H256, U256};
 use sp_runtime::BoundedVec;
 
 pub(crate) const LOG_TARGET: &'static str = "runtime::cccp-relay-queue";
@@ -47,7 +47,7 @@ pub type SocketMessageHash = H256;
 pub type SourceTransactionId = H256;
 
 #[derive(
-	Decode, Encode, TypeInfo, Clone, Copy, PartialEq, Eq, RuntimeDebug, DecodeWithMemTracking,
+	Decode, Encode, TypeInfo, Clone, Copy, PartialEq, Eq, Debug, DecodeWithMemTracking,
 )]
 pub enum TransferOption {
 	Fast,
@@ -71,7 +71,7 @@ pub const MAX_ASSET_INDEXES_PER_CALL: usize = 100;
 /// This prevents storage bloat while allowing future chain growth.
 pub const MAX_NATIVE_CURRENCY_CHAINS: usize = 50;
 
-#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, RuntimeDebug, DecodeWithMemTracking)]
+#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, Debug, DecodeWithMemTracking)]
 pub struct AssetIndexInfo {
 	/// The asset index hash.
 	pub hash: AssetIndexHash,
@@ -79,7 +79,7 @@ pub struct AssetIndexInfo {
 	pub is_hookable: bool,
 }
 
-#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, RuntimeDebug)]
+#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, Debug)]
 pub struct AssetCapInfo<Balance> {
 	/// The maximum on-flight cap of the asset.
 	pub max_on_flight_cap: Balance,
@@ -87,7 +87,7 @@ pub struct AssetCapInfo<Balance> {
 	pub on_flight_cap: Balance,
 }
 
-#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, RuntimeDebug)]
+#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, Debug)]
 pub struct TransferInfo<Balance, AccountId> {
 	/// The amount of the transfer.
 	pub amount: Balance,
@@ -107,7 +107,7 @@ pub struct TransferInfo<Balance, AccountId> {
 	pub on_flight_voters: BoundedVec<AccountId, ConstU32<MAX_AUTHORITIES>>,
 }
 
-#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, RuntimeDebug)]
+#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, Debug)]
 pub struct TransferInfoWithTxId<Balance, AccountId> {
 	/// The amount of the transfer.
 	pub amount: Balance,
@@ -154,7 +154,7 @@ impl<Balance, AccountId> TransferInfoWithTxId<Balance, AccountId> {
 	}
 }
 
-#[derive(Encode, Decode, DecodeWithMemTracking, Clone, PartialEq, Eq, RuntimeDebug, TypeInfo)]
+#[derive(Encode, Decode, DecodeWithMemTracking, Clone, PartialEq, Eq, Debug, TypeInfo)]
 /// A submission of Socket message.
 pub struct OnFlightPollSubmission<AccountId> {
 	/// The authority id.
@@ -167,7 +167,7 @@ pub struct OnFlightPollSubmission<AccountId> {
 	pub src_tx_id: H256,
 }
 
-#[derive(Encode, Decode, DecodeWithMemTracking, Clone, PartialEq, Eq, RuntimeDebug, TypeInfo)]
+#[derive(Encode, Decode, DecodeWithMemTracking, Clone, PartialEq, Eq, Debug, TypeInfo)]
 /// A submission of Socket message.
 pub struct FinalizePollSubmission<AccountId> {
 	/// The authority id.

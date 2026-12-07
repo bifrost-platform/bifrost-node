@@ -32,7 +32,7 @@ use pallet_tranche_system::{ProductId, VaultId};
 use parity_scale_codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
 use scale_info::TypeInfo;
 use sp_core::{ConstU32, H256, U256};
-use sp_runtime::{BoundedVec, RuntimeDebug};
+use sp_runtime::BoundedVec;
 use sp_std::marker::PhantomData;
 
 // ---------------------------------------------------------------------------
@@ -123,7 +123,7 @@ pub const MAX_BRIDGE_ATTEMPTS: u32 = 10;
 	DecodeWithMemTracking,
 	PartialEq,
 	Eq,
-	RuntimeDebug,
+	Debug,
 	TypeInfo,
 	MaxEncodedLen,
 )]
@@ -155,15 +155,7 @@ pub enum BridgeStatus {
 /// ever exist for a given leg: once one lands, `record_*_tx` refuses to
 /// record further attempts for that leg (nothing left to retry).
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct BridgeAttempt<BlockNumber> {
 	pub status: BridgeStatus,
@@ -220,15 +212,7 @@ pub const MAX_CHUNKS: u32 = 10;
 /// `MaxEncodedLen`/`Default` derive despite `BridgeAttempts`/`TxRecord`
 /// already independently bounding their own contents.
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 	Default,
 )]
 pub struct LegChunk<BlockNumber> {
@@ -396,7 +380,7 @@ pub const MAX_REQUEST_EXTRA_LEN: u32 = 1024;
 	DecodeWithMemTracking,
 	PartialEq,
 	Eq,
-	RuntimeDebug,
+	Debug,
 	TypeInfo,
 	MaxEncodedLen,
 )]
@@ -451,7 +435,7 @@ pub enum RequestStep {
 	DecodeWithMemTracking,
 	PartialEq,
 	Eq,
-	RuntimeDebug,
+	Debug,
 	TypeInfo,
 	MaxEncodedLen,
 )]
@@ -466,15 +450,7 @@ pub enum OrderType {
 /// `Option`s, so "provided" and "not provided" can't disagree field-by-field
 /// — see `RequestEntry`'s doc comment for why `settlement_id` isn't here.
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct RequestOpening {
 	pub investor: ChainAddress,
@@ -523,15 +499,7 @@ pub struct RequestOpening {
 /// so the entry stays the one place to look up a request's full state
 /// regardless of which flow it belongs to.
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub enum RequestFlowExtension<BlockNumber> {
 	V1,
@@ -561,15 +529,7 @@ impl<BlockNumber> Default for RequestFlowExtension<BlockNumber> {
 /// change this type's own signature or any call site that already matches on
 /// `RequestFlowExtension::V2(_)`.
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 	Default,
 )]
 pub struct RequestFlowExtensionV2<BlockNumber> {
@@ -593,9 +553,7 @@ pub struct RequestFlowExtensionV2<BlockNumber> {
 /// decode+apply cost becomes real and *must* get its own benchmarked
 /// scenario (with a length-scaling component if the new variant's payload
 /// does) — don't assume the existing flat weight still covers it.
-#[derive(
-	Clone, Copy, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, RuntimeDebug, TypeInfo,
-)]
+#[derive(Clone, Copy, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo)]
 pub enum RequestSubStepV2 {}
 
 /// The wire payload decoded out of `extra` for `RequestStep::Extended`,
@@ -613,21 +571,13 @@ pub enum RequestSubStepV2 {}
 /// type's own doc comment; gains real per-step fields here (gated by `step`,
 /// the same sentinel-gating convention `record_request_tx`'s own parameters
 /// already use for `RequestStep`) once v2's pipeline is defined.
-#[derive(Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, RuntimeDebug, TypeInfo)]
+#[derive(Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, TypeInfo)]
 pub struct RequestExtraV2 {
 	pub step: RequestSubStepV2,
 }
 
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct RequestEntry<BlockNumber> {
 	pub product_id: ProductId,
@@ -688,15 +638,7 @@ pub struct RequestEntry<BlockNumber> {
 /// Bridge+Applied pair (there's no Collect/Response/Finalize subdivision on
 /// the request side).
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 	Default,
 )]
 pub struct RequestChainEntry<BlockNumber> {
@@ -846,7 +788,7 @@ pub struct RequestChainEntry<BlockNumber> {
 	DecodeWithMemTracking,
 	PartialEq,
 	Eq,
-	RuntimeDebug,
+	Debug,
 	TypeInfo,
 	MaxEncodedLen,
 )]
@@ -920,15 +862,7 @@ pub const MAX_SETTLEMENT_EXTRA_LEN: u32 = 1024;
 /// settlement-wide extension has been recorded for this settlement," true by
 /// construction for every settlement that predates `FlowVersion::V2`.
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub enum SettlementFlowExtension<BlockNumber> {
 	V1,
@@ -943,15 +877,7 @@ pub enum SettlementFlowExtension<BlockNumber> {
 /// Gains real fields, one per real `SettlementSubStepV2` variant that needs
 /// to leave evidence behind, once v2's actual pipeline is defined.
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 	Default,
 )]
 pub struct SettlementFlowExtensionV2<BlockNumber> {
@@ -965,9 +891,7 @@ pub struct SettlementFlowExtensionV2<BlockNumber> {
 /// weight note: `record_settlement_tx`'s `extra`-length term was dropped for
 /// the same reason (decode-failure here is O(1)) and must come back once this
 /// gains real variants.
-#[derive(
-	Clone, Copy, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, RuntimeDebug, TypeInfo,
-)]
+#[derive(Clone, Copy, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo)]
 pub enum SettlementSubStepV2 {}
 
 /// The wire payload decoded out of `extra` for `SettlementStep::Extended`,
@@ -984,7 +908,7 @@ pub enum SettlementSubStepV2 {}
 /// the same way) is what routes a decoded step to the right one of the two —
 /// no second decode target needed just to duplicate that routing. Not
 /// `#[derive(MaxEncodedLen)]` — never lands in storage.
-#[derive(Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, RuntimeDebug, TypeInfo)]
+#[derive(Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo)]
 pub struct SettlementExtraV2 {
 	pub step: SettlementSubStepV2,
 }
@@ -996,15 +920,7 @@ pub struct SettlementExtraV2 {
 /// `SettlementChainEntry`. See `RequestFlowExtension`'s doc comment — same
 /// shape and same default-to-`V1`-forever rationale.
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub enum SettlementChainFlowExtension<BlockNumber> {
 	V1,
@@ -1026,15 +942,7 @@ impl<BlockNumber> Default for SettlementChainFlowExtension<BlockNumber> {
 /// fields, one per real `SettlementSubStepV2` variant that needs to leave
 /// chain-scoped evidence behind, once v2's actual pipeline is defined.
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 	Default,
 )]
 pub struct SettlementChainFlowExtensionV2<BlockNumber> {
@@ -1047,15 +955,7 @@ pub struct SettlementChainFlowExtensionV2<BlockNumber> {
 /// itself is NOT a field here, since it's already the storage map's own key
 /// (no need to duplicate it into the value).
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 	Default,
 )]
 pub struct SettlementChainEntry<BlockNumber> {
@@ -1108,7 +1008,7 @@ pub struct SettlementChainEntry<BlockNumber> {
 	DecodeWithMemTracking,
 	PartialEq,
 	Eq,
-	RuntimeDebug,
+	Debug,
 	TypeInfo,
 	MaxEncodedLen,
 )]
@@ -1135,15 +1035,7 @@ pub enum ReceiveKind {
 /// as `RequestEntry::product_id`: a value read out of storage carries enough
 /// context to act on independent of the key it was fetched with.
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct ReceiveEntry<BlockNumber> {
 	/// The controller whose request this receive() call settles — same value
@@ -1222,7 +1114,7 @@ pub type WhitelistNonce = U256;
 	DecodeWithMemTracking,
 	PartialEq,
 	Eq,
-	RuntimeDebug,
+	Debug,
 	TypeInfo,
 	MaxEncodedLen,
 )]
@@ -1244,15 +1136,7 @@ pub enum WhitelistStep {
 /// `T::Vaults::product_id_for_vault`, and stored here so a reader doesn't
 /// need a second lookup.
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct WhitelistEntry<BlockNumber> {
 	/// Resolved from `vault` via `T::Vaults::product_id_for_vault` when the

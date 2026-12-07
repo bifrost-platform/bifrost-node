@@ -21,7 +21,7 @@ use frame_support::{
 };
 use sp_runtime::{
 	traits::{Convert, MaybeDisplay, One, Saturating, Zero},
-	FixedPointOperand, Perbill, RuntimeDebug,
+	FixedPointOperand, Perbill,
 };
 use sp_staking::SessionIndex;
 use sp_std::{
@@ -53,7 +53,7 @@ macro_rules! log {
 ///
 /// Obsolete from v4. Keeping around to make encoding/decoding of old migration code easier.
 
-#[derive(Encode, Decode, Clone, Copy, PartialEq, Eq, RuntimeDebug, TypeInfo, MaxEncodedLen)]
+#[derive(Encode, Decode, Clone, Copy, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen)]
 /// A value placed in storage that represents the current version of the Staking storage. This value
 /// is used by the `on_runtime_upgrade` logic to determine whether we run storage migration logic.
 enum Releases {
@@ -69,16 +69,7 @@ impl Default for Releases {
 }
 
 #[derive(
-	PartialEq,
-	Eq,
-	PartialOrd,
-	Ord,
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	RuntimeDebug,
-	TypeInfo,
+	PartialEq, Eq, PartialOrd, Ord, Clone, Encode, Decode, DecodeWithMemTracking, Debug, TypeInfo,
 	MaxEncodedLen,
 )]
 /// The candidates or the nominators bonded amount to the network
@@ -103,17 +94,7 @@ impl<A: Decode, B: Default> Default for Bond<A, B> {
 }
 
 #[derive(
-	Eq,
-	PartialEq,
-	Ord,
-	PartialOrd,
-	Copy,
-	Clone,
-	Encode,
-	Decode,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Eq, PartialEq, Ord, PartialOrd, Copy, Clone, Encode, Decode, Debug, TypeInfo, MaxEncodedLen,
 )]
 /// The activity status of the validator
 pub enum ValidatorStatus {
@@ -134,16 +115,7 @@ impl Default for ValidatorStatus {
 }
 
 #[derive(
-	PartialEq,
-	Eq,
-	PartialOrd,
-	Ord,
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	RuntimeDebug,
-	TypeInfo,
+	PartialEq, Eq, PartialOrd, Ord, Clone, Encode, Decode, DecodeWithMemTracking, Debug, TypeInfo,
 )]
 /// Snapshot of the validator state at the start of the round for which they are selected
 pub struct ValidatorSnapshot<AccountId, Balance> {
@@ -171,7 +143,7 @@ impl<T: Config> Convert<T::AccountId, Option<ValidatorSnapshot<T::AccountId, Bal
 	}
 }
 
-#[derive(Encode, Decode, RuntimeDebug, TypeInfo, MaxEncodedLen)]
+#[derive(Encode, Decode, Debug, TypeInfo, MaxEncodedLen)]
 /// Total staked information of the current chain state
 pub struct TotalSnapshot<Balance> {
 	/// The total self-bond of all validator candidates
@@ -333,7 +305,7 @@ impl<
 	Encode,
 	Decode,
 	DecodeWithMemTracking,
-	RuntimeDebug,
+	Debug,
 	TypeInfo,
 	MaxEncodedLen,
 )]
@@ -350,7 +322,7 @@ impl Default for RewardDestination {
 	}
 }
 
-#[derive(Default, Encode, Decode, RuntimeDebug, TypeInfo, MaxEncodedLen)]
+#[derive(Default, Encode, Decode, Debug, TypeInfo, MaxEncodedLen)]
 /// Info needed to make delayed controller sets after round end
 pub struct DelayedControllerSet<AccountId> {
 	/// The bonded stash account
@@ -367,7 +339,7 @@ impl<AccountId: PartialEq + Clone> DelayedControllerSet<AccountId> {
 	}
 }
 
-#[derive(Default, Encode, Decode, RuntimeDebug, TypeInfo, MaxEncodedLen)]
+#[derive(Default, Encode, Decode, Debug, TypeInfo, MaxEncodedLen)]
 /// Info needed to made delayed commission sets after round end
 pub struct DelayedCommissionSet<AccountId> {
 	/// The bonded controller account
@@ -384,7 +356,7 @@ impl<AccountId: PartialEq + Clone> DelayedCommissionSet<AccountId> {
 	}
 }
 
-#[derive(Default, Encode, Decode, RuntimeDebug, TypeInfo, MaxEncodedLen)]
+#[derive(Default, Encode, Decode, Debug, TypeInfo, MaxEncodedLen)]
 /// Info needed to make delayed payments to stakers after round end
 pub struct DelayedPayout<Balance> {
 	/// Total round reward (result of compute_issuance() at round end)
@@ -397,17 +369,7 @@ pub struct DelayedPayout<Balance> {
 }
 
 #[derive(
-	Eq,
-	PartialEq,
-	Ord,
-	PartialOrd,
-	Clone,
-	Copy,
-	Encode,
-	Decode,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Eq, PartialEq, Ord, PartialOrd, Clone, Copy, Encode, Decode, Debug, TypeInfo, MaxEncodedLen,
 )]
 /// Request scheduled to change the candidate self-bond
 pub struct CandidateBondLessRequest<Balance> {
@@ -417,7 +379,7 @@ pub struct CandidateBondLessRequest<Balance> {
 	pub when_executable: RoundIndex,
 }
 
-#[derive(Clone, Encode, Decode, RuntimeDebug, TypeInfo)]
+#[derive(Clone, Encode, Decode, Debug, TypeInfo)]
 /// Type for top and bottom nomination storage item
 pub struct Nominations<AccountId, Balance> {
 	/// Single nomination bond of top or bottom
@@ -506,9 +468,7 @@ impl<
 	}
 }
 
-#[derive(
-	Eq, PartialEq, Ord, PartialOrd, Clone, Encode, Decode, RuntimeDebug, TypeInfo, MaxEncodedLen,
-)]
+#[derive(Eq, PartialEq, Ord, PartialOrd, Clone, Encode, Decode, Debug, TypeInfo, MaxEncodedLen)]
 /// Capacity status for top or bottom nominations
 pub enum CapacityStatus {
 	/// Reached capacity
@@ -519,9 +479,7 @@ pub enum CapacityStatus {
 	Partial,
 }
 
-#[derive(
-	Eq, PartialEq, Ord, PartialOrd, Clone, Encode, Decode, RuntimeDebug, TypeInfo, MaxEncodedLen,
-)]
+#[derive(Eq, PartialEq, Ord, PartialOrd, Clone, Encode, Decode, Debug, TypeInfo, MaxEncodedLen)]
 /// Productivity status for active validators
 pub enum ProductivityStatus {
 	/// Successfully produced a block
@@ -532,9 +490,7 @@ pub enum ProductivityStatus {
 	Ready,
 }
 
-#[derive(
-	Eq, PartialEq, Ord, PartialOrd, Clone, Encode, Decode, RuntimeDebug, TypeInfo, MaxEncodedLen,
-)]
+#[derive(Eq, PartialEq, Ord, PartialOrd, Clone, Encode, Decode, Debug, TypeInfo, MaxEncodedLen)]
 /// All candidate info except the top and bottom nominations
 pub struct CandidateMetadata<AccountId, Balance, BlockNumber> {
 	/// This candidate's stash account (public key)
@@ -1452,22 +1408,14 @@ impl<
 /// Convey relevant information describing if a nominator was added to the top or bottom
 /// Nominations added to the top yield a new total
 #[derive(
-	Clone,
-	Copy,
-	PartialEq,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Copy, PartialEq, Encode, Decode, DecodeWithMemTracking, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub enum NominatorAdded<B> {
 	AddedToTop { new_total: B },
 	AddedToBottom,
 }
 
-#[derive(Clone, PartialEq, Encode, Decode, RuntimeDebug, TypeInfo, MaxEncodedLen)]
+#[derive(Clone, PartialEq, Encode, Decode, Debug, TypeInfo, MaxEncodedLen)]
 pub enum NominatorStatus {
 	/// Active with no scheduled exit
 	Active,
@@ -1475,7 +1423,7 @@ pub enum NominatorStatus {
 	Leaving(RoundIndex),
 }
 
-#[derive(Clone, Encode, Decode, RuntimeDebug, TypeInfo)]
+#[derive(Clone, Encode, Decode, Debug, TypeInfo)]
 /// Nominator state
 pub struct Nominator<AccountId, Balance> {
 	/// Nominator account
@@ -1969,7 +1917,7 @@ impl<
 	}
 }
 
-#[derive(Clone, Eq, PartialEq, Encode, Decode, DecodeWithMemTracking, RuntimeDebug, TypeInfo)]
+#[derive(Clone, Eq, PartialEq, Encode, Decode, DecodeWithMemTracking, Debug, TypeInfo)]
 /// Nomination changes requested by the nominator. Limits to 1 ongoing change per nomination.
 pub enum NominationChange {
 	/// Requests to unbond the entire nomination.
@@ -1981,7 +1929,7 @@ pub enum NominationChange {
 	Leave,
 }
 
-#[derive(Clone, Eq, PartialEq, Encode, Decode, DecodeWithMemTracking, RuntimeDebug, TypeInfo)]
+#[derive(Clone, Eq, PartialEq, Encode, Decode, DecodeWithMemTracking, Debug, TypeInfo)]
 /// The change request for a specific nomination.
 pub struct NominationRequest<AccountId, Balance> {
 	/// The validator who owns this nomination
@@ -1995,7 +1943,7 @@ pub struct NominationRequest<AccountId, Balance> {
 	pub action: NominationChange,
 }
 
-#[derive(Clone, Encode, PartialEq, Decode, RuntimeDebug, TypeInfo)]
+#[derive(Clone, Encode, PartialEq, Decode, Debug, TypeInfo)]
 /// Pending requests to mutate nominations for each nominator
 pub struct PendingNominationRequests<AccountId, Balance> {
 	/// Map from validator -> Request (enforces at most 1 pending request per nomination)
@@ -2120,7 +2068,7 @@ impl<
 	}
 }
 
-#[derive(Copy, Clone, PartialEq, Eq, Encode, Decode, RuntimeDebug, TypeInfo, MaxEncodedLen)]
+#[derive(Copy, Clone, PartialEq, Eq, Encode, Decode, Debug, TypeInfo, MaxEncodedLen)]
 /// The current round index and transition information
 pub struct RoundInfo<BlockNumber> {
 	/// Current round index

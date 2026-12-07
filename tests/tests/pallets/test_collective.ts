@@ -7,10 +7,15 @@ import { blake2AsHex } from '@polkadot/util-crypto';
 import { MIN_PROPOSE_AMOUNT } from '../../constants/currency';
 import { TEST_CONTROLLERS } from '../../constants/keys';
 import { getExtrinsicResult, isEventTriggered } from '../extrinsics';
-import { describeDevNode } from '../set_dev_node';
+import { describeDevNode, INodeContext } from '../set_dev_node';
 import { jumpToLaunch } from '../utils';
 
 import type { SubmittableExtrinsic } from '@polkadot/api/promise/types';
+
+// A collective motion is keyed by blake2_256((call, threshold)) since stable2611, not by the call hash.
+function motionHash(context: INodeContext, proposal: SubmittableExtrinsic, threshold: number): string {
+  return context.polkadotApi.createType('(Call, u32)', [proposal.method, threshold]).hash.toHex();
+}
 
 describeDevNode('pallet_collective - prime member', (context) => {
   const keyring = new Keyring({ type: 'ethereum' });
@@ -102,7 +107,7 @@ describeDevNode('pallet_collective - council proposal interaction', (context) =>
       }
     };
     const proposalXt = context.polkadotApi.tx.democracy.externalProposeMajority(request);
-    proposalHash = ((proposalXt as SubmittableExtrinsic)?.method.hash || '').toHex();
+    proposalHash = motionHash(context, proposalXt, 3);
 
     await context.polkadotApi.tx.council
       .propose(3, proposalXt, 1000)
@@ -190,7 +195,7 @@ describeDevNode('pallet_collective - council proposal interaction', (context) =>
       }
     };
     const proposalXt = context.polkadotApi.tx.democracy.externalProposeMajority(request);
-    proposalHash = ((proposalXt as SubmittableExtrinsic)?.method.hash || '').toHex();
+    proposalHash = motionHash(context, proposalXt, 3);
     // const proposalWeight = (await proposalXt.paymentInfo(alith)).weight;
     const proposalLengthV2 = proposalXt.length;
 
@@ -311,7 +316,7 @@ describeDevNode('pallet_collective - proposal cancellation', (context) => {
       .signAndSend(alith);
     await context.createBlock();
 
-    const cancelProposalHash = ((cancelProposal as SubmittableExtrinsic)?.method.hash || '').toHex();
+    const cancelProposalHash = motionHash(context, cancelProposal, 2);
     const cancelProposalIndex = 0;
     const approve = true;
 
@@ -386,7 +391,7 @@ describeDevNode('pallet_collective - proposal cancellation', (context) => {
       .signAndSend(alith);
     await context.createBlock();
 
-    const externalProposalHash = ((externalProposal as SubmittableExtrinsic)?.method.hash || '').toHex();
+    const externalProposalHash = motionHash(context, externalProposal, 2);
     const externalProposalIndex = 0;
     const approve = true;
 

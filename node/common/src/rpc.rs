@@ -47,7 +47,7 @@ pub struct GrandpaDeps<B> {
 }
 
 /// Full client dependencies.
-pub struct FullDevDeps<C, P, BE, SC, CIDP> {
+pub struct FullDevDeps<C, P: ?Sized, BE, SC, CIDP> {
 	/// Client version.
 	pub client_version: String,
 	/// The client instance to use.
@@ -105,7 +105,7 @@ pub struct FullDevDeps<C, P, BE, SC, CIDP> {
 }
 
 /// Mainnet/Testnet client dependencies.
-pub struct FullDeps<C, P, BE, SC, CIDP> {
+pub struct FullDeps<C, P: ?Sized, BE, SC, CIDP> {
 	/// Client version.
 	pub client_version: String,
 	/// The client instance to use.

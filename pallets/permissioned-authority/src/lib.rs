@@ -37,7 +37,7 @@ pub use weights::WeightInfo;
 
 use bp_staking::RoundIndex;
 use frame_support::pallet_prelude::*;
-use sp_runtime::RuntimeDebug;
+
 use sp_staking::SessionIndex;
 
 pub(crate) const LOG_TARGET: &'static str = "runtime::permissioned-authority";
@@ -63,7 +63,7 @@ macro_rules! log {
 	Encode,
 	Decode,
 	DecodeWithMemTracking,
-	RuntimeDebug,
+	Debug,
 	TypeInfo,
 	MaxEncodedLen,
 	Default,
