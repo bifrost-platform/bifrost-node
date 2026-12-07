@@ -112,6 +112,8 @@ where
 		};
 
 		for voting_of in pallet_democracy::VotingOf::<Runtime>::iter() {
+			// one read per entry: grows with every account that has voted
+			handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
 			let voter: Runtime::AccountId = voting_of.0;
 			let state = voting_of.1;
 
