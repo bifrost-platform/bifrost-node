@@ -1027,8 +1027,8 @@ where
 			pallet_session::Pallet::<T>::validators().into();
 		Self::compute_productivity(session_validators);
 
-		// Update to a new session
-		let new_session = new_index - 1;
+		// Update to a new session (genesis calls this with 0, then 1)
+		let new_session = new_index.saturating_sub(1);
 		Session::<T>::put(new_session);
 		let mut round = Round::<T>::get();
 		round.update_session::<T>(now, new_session);
@@ -1052,7 +1052,7 @@ where
 		}
 
 		// Check and refresh if any validator offences has expired
-		T::OffenceHandler::refresh_offences(new_index - 1);
+		T::OffenceHandler::refresh_offences(new_session);
 
 		let validators = SelectedCandidates::<T>::get();
 		if validators.is_empty() {
