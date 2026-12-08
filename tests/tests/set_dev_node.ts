@@ -59,6 +59,7 @@ export function describeDevNode(
   cb: (context: INodeContext) => void,
   multi: boolean = false,
   ethTransactionType: EthTransactionType = 'Legacy',
+  extraArgs: string[] = [],
 ) {
   describe(title, function () {
     // Set timeout to 5000 for all tests.
@@ -72,7 +73,7 @@ export function describeDevNode(
     before('starting dev node', async function () {
       this.timeout(SPAWNING_TIME);
       const init = !DEBUG_MODE
-        ? multi ? await startMultiDevNode() : await startSingleDevNode()
+        ? multi ? await startMultiDevNode() : await startSingleDevNode(null, false, extraArgs)
         : {
           runningNode: null,
           p2pPort: 30333,
@@ -147,7 +148,11 @@ export async function startMultiDevNode() {
   return await startSingleDevNode(9933, true);
 }
 
-export async function startSingleDevNode(overrideRpcPort?: number | null, multi: boolean = false,) {
+export async function startSingleDevNode(
+  overrideRpcPort?: number | null,
+  multi: boolean = false,
+  extraArgs: string[] = [],
+) {
   if (multi) {
     await sleep(3000);
   } else {
@@ -169,7 +174,8 @@ export async function startSingleDevNode(overrideRpcPort?: number | null, multi:
     // A tx submitted right after `createBlock()` must be validated at the new head and sealed in
     // the next block. The default fork-aware pool validates at its latest view, which can still be
     // the parent: the tx is then left out, or rejected as `AncientBirthBlock`.
-    `--pool-type=single-state`
+    `--pool-type=single-state`,
+    ...extraArgs,
   ];
   console.debug(`starting dev node: --port=${p2pPort} --rpc-port=${rpcPort} --ws-port=${wsPort}`);
 
