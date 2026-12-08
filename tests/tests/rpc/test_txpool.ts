@@ -4,6 +4,7 @@ import { TEST_CONTROLLERS } from '../../constants/keys';
 import { customWeb3Request } from '../providers';
 import { describeDevNode, INodeContext } from '../set_dev_node';
 import { createTransaction } from '../transactions';
+import { sleep } from '../utils';
 
 export async function getEmptyRawTx(context: INodeContext) {
   return createTransaction(context, {
@@ -119,10 +120,17 @@ describeDevNode('Txpool - Queued Ethereum transaction', (context) => {
 
   it('should include both in the next block', async function () {
     await context.createBlock();
-    expect(await customWeb3Request(context.web3, 'txpool_status', [])).to.deep.equal({ pending: '0x0', queued: '0x0' });
     for (const hash of hashes) {
       expect((await context.web3.eth.getTransactionReceipt(hash)).status).to.equal(1n);
     }
+    // The pool drops included transactions after the block is imported, which createBlock does not wait for.
+    let status;
+    for (let i = 0; i < 50; i++) {
+      status = await customWeb3Request(context.web3, 'txpool_status', []);
+      if (status.pending === '0x0') break;
+      await sleep(100);
+    }
+    expect(status).to.deep.equal({ pending: '0x0', queued: '0x0' });
   });
 });
 
