@@ -183,6 +183,18 @@ describeDevNode('Tracing - debug_* and trace_*', (context) => {
       expect(value).to.equal(word(7));
     });
 
+    it('debug_traceCall caps the gas limit like eth_call', async function () {
+      const maxGas = BigInt((await context.web3.eth.getBlock('latest')).gasLimit) * 10n;
+      const traceCall = (gas: bigint) => [
+        { from: alith, to: b.address, gas: hex(gas), data: TRACE_TEST.encodeFunctionData('value') },
+        'latest',
+        { tracer: 'callTracer' },
+      ];
+      expect(await rpcError(context, 'debug_traceCall', traceCall(maxGas + 1n))).to.match(/provided gas limit is too high/);
+      const trace = await customWeb3Request(context.web3, 'debug_traceCall', traceCall(maxGas));
+      expect(trace).to.include({ type: 'CALL', to: b.address });
+    });
+
     it('rejects JavaScript tracers other than Blockscout', async function () {
       const err = await rpcError(context, 'debug_traceTransaction', [forwardTx, { tracer: '{ result: function () { return 1; } }' }]);
       expect(err).to.match(/javascript based tracing is not available/);
