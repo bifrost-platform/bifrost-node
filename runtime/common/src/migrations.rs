@@ -19,12 +19,19 @@ impl<T: pallet_collective::Config<I>, I: 'static> OnRuntimeUpgrade for ClearMoti
 			return db.reads(1);
 		}
 		// `Consideration = ()` in our runtimes, so `CostOf` holds no deposits to release.
-		pallet_collective::Proposals::<T, I>::kill();
+		let motions = pallet_collective::Proposals::<T, I>::take().len();
 		let removed = pallet_collective::ProposalOf::<T, I>::clear(u32::MAX, None).unique as u64 +
 			pallet_collective::Voting::<T, I>::clear(u32::MAX, None).unique as u64 +
 			pallet_collective::CostOf::<T, I>::clear(u32::MAX, None).unique as u64;
 		StorageVersion::new(5).put::<pallet_collective::Pallet<T, I>>();
-		db.reads_writes(1 + removed, 2 + removed)
+		// The cleared motions leave no event, so this is their only trace.
+		log::info!(
+			target: "runtime::collective",
+			"{}: cleared {} in-flight motions, storage version set to 5",
+			<pallet_collective::Pallet<T, I> as PalletInfoAccess>::name(),
+			motions,
+		);
+		db.reads_writes(2 + removed, 2 + removed)
 	}
 }
 
