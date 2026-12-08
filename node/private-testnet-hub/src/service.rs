@@ -844,6 +844,7 @@ pub fn build_rpc_extensions_builder(
 			logs_request_timeout: rpc_config.logs_request_timeout,
 			execute_gas_limit_multiplier: rpc_config.execute_gas_limit_multiplier,
 			state_override_max_storage_keys: rpc_config.state_override_max_storage_keys,
+			logs_journal_max_total_bytes: rpc_config.logs_journal_max_total_bytes,
 			forced_parent_hashes: None,
 			sync_service: sync_service.clone(),
 			pending_create_inherent_data_providers,
