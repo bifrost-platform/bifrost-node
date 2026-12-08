@@ -21,7 +21,7 @@ use sc_consensus_aura::{ImportQueueParams, SlotProportion, StartAuraParams};
 use sc_consensus_manual_seal::EngineCommand;
 use sc_executor::HeapAllocStrategy;
 pub use sc_executor::WasmExecutor;
-use sc_network::service::traits::NetworkService;
+use sc_network::{config::NetworkBackendType, service::traits::NetworkService};
 use sc_network_sync::SyncingService;
 use sc_service::{
 	error::Error as ServiceError, Configuration, RpcHandlers, SpawnTaskHandle, TaskManager,
@@ -57,8 +57,13 @@ pub type TransactionPool = sc_transaction_pool::TransactionPoolHandle<Block>;
 
 /// Builds a new service for a full client.
 pub fn new_full(config: Configuration, rpc_config: RpcConfig) -> Result<TaskManager, ServiceError> {
-	new_full_base::<sc_network::NetworkWorker<_, _>>(config, rpc_config)
-		.map(|NewFullBase { task_manager, .. }| task_manager)
+	match config.network.network_backend {
+		NetworkBackendType::Libp2p =>
+			new_full_base::<sc_network::NetworkWorker<_, _>>(config, rpc_config),
+		NetworkBackendType::Litep2p =>
+			new_full_base::<sc_network::Litep2pNetworkBackend>(config, rpc_config),
+	}
+	.map(|NewFullBase { task_manager, .. }| task_manager)
 }
 
 /// Builds a new service for test client.
@@ -66,8 +71,13 @@ pub fn new_manual(
 	config: Configuration,
 	rpc_config: RpcConfig,
 ) -> Result<TaskManager, ServiceError> {
-	new_manual_base::<sc_network::NetworkWorker<_, _>>(config, rpc_config)
-		.map(|NewFullBase { task_manager, .. }| task_manager)
+	match config.network.network_backend {
+		NetworkBackendType::Libp2p =>
+			new_manual_base::<sc_network::NetworkWorker<_, _>>(config, rpc_config),
+		NetworkBackendType::Litep2p =>
+			new_manual_base::<sc_network::Litep2pNetworkBackend>(config, rpc_config),
+	}
+	.map(|NewFullBase { task_manager, .. }| task_manager)
 }
 
 /// Result of [`new_full_base`].
