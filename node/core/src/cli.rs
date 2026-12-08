@@ -60,6 +60,17 @@ pub struct Cli {
 	#[clap(long, default_value = "10000")]
 	pub state_override_max_storage_keys: u32,
 
+	/// Maximum bytes of logs kept for `eth_subscribe("logs")` and `eth_getFilterChanges` (last
+	/// 128 blocks at most). A single block may use all of it; a block whose logs exceed it closes
+	/// every logs subscription and filter, so keep it above a full block's logs. (default 512 MiB)
+	// 0 would fall back to upstream's 4 MiB per-block cap, the limit this option exists to lift.
+	#[clap(
+		long,
+		default_value = "536870912",
+		value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..)
+	)]
+	pub logs_journal_max_total_bytes: usize,
+
 	/// Maximum fee history cache size.
 	#[clap(long, default_value = "2048")]
 	pub fee_history_limit: u64,
@@ -121,4 +132,21 @@ pub enum Subcommand {
 	/// The custom benchmark subcommand benchmarking runtime pallets.
 	#[clap(subcommand)]
 	Benchmark(frame_benchmarking_cli::BenchmarkCmd),
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use clap::Parser;
+
+	#[test]
+	fn logs_journal_max_total_bytes_rejects_zero() {
+		let parse = |bytes: &str| {
+			Cli::try_parse_from(["bifrost-node", "--logs-journal-max-total-bytes", bytes])
+		};
+		assert!(parse("0").is_err());
+		assert_eq!(parse("1").unwrap().logs_journal_max_total_bytes, 1);
+		let default = Cli::try_parse_from(["bifrost-node"]).unwrap();
+		assert_eq!(default.logs_journal_max_total_bytes, 512 * 1024 * 1024);
+	}
 }

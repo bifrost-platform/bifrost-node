@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use bifrost_common_node::{
 	cli_opt::EthApi as EthApiCmd,
-	rpc::{DefaultEthConfig, FullDevDeps, GrandpaDeps, TracingConfig},
+	rpc::{logs_journal_config, DefaultEthConfig, FullDevDeps, GrandpaDeps, TracingConfig},
 };
 use bifrost_dev_runtime::{opaque::Block, AccountId, Balance, Nonce};
 
@@ -100,6 +100,7 @@ where
 		logs_request_timeout,
 		execute_gas_limit_multiplier,
 		state_override_max_storage_keys,
+		logs_journal_max_total_bytes,
 		forced_parent_hashes,
 		sync_service,
 		pending_create_inherent_data_providers,
@@ -129,10 +130,11 @@ where
 	.ok();
 
 	// reorg-aware log journal shared by `eth_getFilterChanges` and `eth_subscribe("logs")`
-	let logs_journal = Arc::new(fc_rpc::LogsJournal::new(
+	let logs_journal = Arc::new(fc_rpc::LogsJournal::with_config(
 		Arc::clone(&subscription_executor),
 		Arc::clone(&overrides),
 		pubsub_notification_sinks.clone(),
+		logs_journal_config(logs_journal_max_total_bytes),
 	));
 
 	io.merge(
