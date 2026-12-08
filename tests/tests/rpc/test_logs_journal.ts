@@ -71,24 +71,42 @@ describeDevNode('Logs journal - eth_subscribe and filters', (context) => {
   });
 
   it('keeps other subscriptions and filters alive across a block over the old per-block cap', async function () {
-    // Upstream caps a journal entry at 10k logs; a larger block closed every logs subscription
-    // and failed every log filter, including ones that never matched it.
-    this.timeout(60_000);
+    // Upstream caps a journal entry at 10k logs / 4 MiB; a larger block closed every logs
+    // subscription and failed every log filter, including ones that never matched it.
+    // 20k logs are over both: each is a `Log` of 260+ bytes even with no topics or data.
+    this.timeout(90_000);
     const subX = await subscribeLogs(context, { address: x });
     const subY = await subscribeLogs(context, { address: y });
     const filterX = await customWeb3Request(context.web3, 'eth_newFilter', [{ address: x }]);
 
     await emitLogs(context, x, 1);
-    await emitLogs(context, y, 12_000);
+    await emitLogs(context, y, 20_000);
     await emitLogs(context, x, 1);
-    await waitForCount(subY, 12_000);
+    await waitForCount(subY, 20_000, 30_000);
     await waitForCount(subX, 2);
     subX.close();
     subY.close();
 
     expect(subX.received).to.equal(2);
-    expect(subY.received).to.equal(12_000);
+    expect(subY.received).to.equal(20_000);
     const changes = await customWeb3Request(context.web3, 'eth_getFilterChanges', [filterX]);
     expect(changes).to.have.lengthOf(2);
   });
 });
+
+describeDevNode('Logs journal - --logs-journal-max-total-bytes', (context) => {
+  it('fails log filters after a block whose logs exceed the configured budget', async function () {
+    const x = await deployEmitter(context);
+    const y = await deployEmitter(context);
+    const filterX = await customWeb3Request(context.web3, 'eth_newFilter', [{ address: x }]);
+
+    await emitLogs(context, x, 1);
+    expect(await customWeb3Request(context.web3, 'eth_getFilterChanges', [filterX])).to.have.lengthOf(1);
+
+    // 1000 logs are 260+ KB, over the 100 KB budget set below.
+    await emitLogs(context, y, 1000);
+    await emitLogs(context, x, 1);
+    const err = await customWeb3Request(context.web3, 'eth_getFilterChanges', [filterX]).then(() => null, (e) => e);
+    expect(String(err?.message ?? err)).to.match(/incomplete reorg journal entry/);
+  });
+}, false, 'Legacy', ['--logs-journal-max-total-bytes=100000']);
