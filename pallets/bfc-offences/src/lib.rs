@@ -3,6 +3,8 @@
 
 pub mod migrations;
 mod pallet;
+#[cfg(test)]
+mod tests;
 pub mod weights;
 
 pub use pallet::pallet::*;

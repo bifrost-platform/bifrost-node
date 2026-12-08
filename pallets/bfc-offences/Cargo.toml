@@ -23,6 +23,10 @@ sp-staking = { workspace = true }
 # Bifrost
 bp-staking = { workspace = true }
 
+[dev-dependencies]
+pallet-balances = { workspace = true, features = ["std"] }
+sp-io = { workspace = true }
+
 [features]
 default = ["std"]
 std = [
