@@ -4,7 +4,10 @@ use super::pallet::*;
 
 use bp_staking::{traits::OffenceHandler, TierType};
 use frame_support::traits::{OnUnbalanced, ReservableCurrency};
-use sp_runtime::{traits::Zero, Perbill};
+use sp_runtime::{
+	traits::{Saturating, Zero},
+	Perbill,
+};
 use sp_staking::SessionIndex;
 
 impl<T: Config> OffenceHandler<T::AccountId, BalanceOf<T>> for Pallet<T> {
@@ -66,9 +69,22 @@ impl<T: Config> OffenceHandler<T::AccountId, BalanceOf<T>> for Pallet<T> {
 			let slash_amount = slash_fraction * bond;
 			// slash the validator's reserved self bond
 			// the slashed imbalance will be reserved to the treasury
-			T::Slash::on_unbalanced(T::Currency::slash_reserved(stash, slash_amount).0);
-			Self::deposit_event(Event::Slashed { who: who.clone(), amount: slash_amount });
-			return slash_amount;
+			let (imbalance, remainder) = T::Currency::slash_reserved(stash, slash_amount);
+			T::Slash::on_unbalanced(imbalance);
+			// The reserve can fall short of the bond, e.g. holds and named reserves can't be
+			// slashed here, so report and return only what was actually taken.
+			if !remainder.is_zero() {
+				crate::log!(
+					warn,
+					"slash of {:?} fell {:?} short of {:?}",
+					stash,
+					remainder,
+					slash_amount
+				);
+			}
+			let slashed = slash_amount.saturating_sub(remainder);
+			Self::deposit_event(Event::Slashed { who: who.clone(), amount: slashed });
+			return slashed;
 		}
 		BalanceOf::<T>::zero()
 	}
