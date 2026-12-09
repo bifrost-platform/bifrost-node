@@ -18,6 +18,7 @@ name = "bifrost-node"
 [dependencies]
 # third-party dependencies
 clap = { workspace = true }
+log = { workspace = true }
 
 # substrate primitive dependencies
 sp-runtime = { workspace = true, features = ["std"] }

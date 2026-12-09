@@ -1452,6 +1452,7 @@ dependencies = [
  "bifrost-testnet-runtime",
  "clap",
  "frame-benchmarking-cli",
+ "log",
  "sc-cli",
  "sc-consensus-grandpa",
  "sc-service",
