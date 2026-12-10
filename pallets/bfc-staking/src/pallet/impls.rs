@@ -2,8 +2,9 @@ use super::pallet::*;
 
 use crate::{
 	inflation::Range, weights::WeightInfo, BalanceOf, Bond, DelayedCommissionSet,
-	DelayedControllerSet, DelayedPayout, ProductivityStatus, RewardDestination, RewardPoint,
-	RoundIndex, TierType, TotalSnapshot, ValidatorSnapshot, ValidatorSnapshotOf,
+	DelayedControllerSet, DelayedPayout, NominatorPayoutCursor, ProductivityStatus,
+	RewardDestination, RewardPoint, RoundIndex, TierType, TotalSnapshot, ValidatorSnapshot,
+	ValidatorSnapshotOf,
 };
 
 use frame_system::pallet_prelude::BlockNumberFor;
@@ -384,6 +385,11 @@ impl<T: Config> Pallet<T> {
 		}
 		let round_to_payout = now - delay;
 
+		// finish the validator whose nominators did not fit in the previous block first
+		if let Some(cursor) = NominatorPayoutInProgress::<T>::get() {
+			return Self::pay_nominators(cursor);
+		}
+
 		if let Some(payout_info) = DelayedPayouts::<T>::get(round_to_payout) {
 			let result = Self::pay_one_validator_reward(round_to_payout, payout_info);
 			if result.0.is_none() {
@@ -489,6 +495,18 @@ impl<T: Config> Pallet<T> {
 						<AtStakeCommission<T>>::insert(round, &c.new, commission);
 					}
 				}
+				// a nominator payout started in an earlier round can still be running. It checks
+				// and compounds nominations under the validator's controller, so it moves too.
+				NominatorPayoutInProgress::<T>::mutate(|cursor| {
+					if let Some(cursor) = cursor.as_mut().filter(|cursor| cursor.validator == c.old)
+					{
+						if <AtStake<T>>::contains_key(cursor.round, &c.old) {
+							let at_stake = <AtStake<T>>::take(cursor.round, &c.old);
+							<AtStake<T>>::insert(cursor.round, &c.new, at_stake);
+						}
+						cursor.validator = c.new.clone();
+					}
+				});
 			}
 		});
 	}
@@ -534,18 +552,23 @@ impl<T: Config> Pallet<T> {
 				let total_reward_amount =
 					validator_contribution_pct * payout_info.total_staking_reward;
 
-				// Take the snapshot of block author and nominations
-				let snapshot = <AtStake<T>>::take(round_to_payout, &validator);
-				let num_nominators = snapshot.nominations.len();
+				// Read the snapshot of block author and nominations. It is removed once every
+				// nominator is paid, which can take several blocks.
+				let snapshot = <AtStake<T>>::get(round_to_payout, &validator);
 
 				if snapshot.nominations.is_empty() {
 					// solo validator with no nominators
+					<AtStake<T>>::remove(round_to_payout, &validator);
 					Self::handle_validator_reward_payout(
 						validator.clone(),
 						state.stash.clone(),
 						total_reward_amount,
 					)
 					.expect("Graceful validator reward payout");
+					(
+						Some((validator, total_reward_amount)),
+						T::WeightInfo::pay_one_validator_reward(0),
+					)
 				} else {
 					// pay validator first; commission + due_portion
 					let validator_stake_pct = Perbill::from_rational(snapshot.bond, snapshot.total);
@@ -560,24 +583,17 @@ impl<T: Config> Pallet<T> {
 					)
 					.expect("Graceful validator reward payout");
 					// pay nominators due portion
-					for Bond { owner, amount } in snapshot.nominations {
-						let nominator_stake_pct = Perbill::from_rational(amount, snapshot.total);
-						let nominator_reward = nominator_stake_pct * amount_due;
-						if !nominator_reward.is_zero() {
-							Self::handle_nominator_reward_payout(
-								validator.clone(),
-								owner.clone(),
-								nominator_reward,
-							)
-							.expect("Graceful nominator reward payout");
-						}
-					}
+					let weight = Self::pay_nominators_of(
+						NominatorPayoutCursor {
+							round: round_to_payout,
+							validator: validator.clone(),
+							amount_due,
+							next: 0,
+						},
+						snapshot,
+					);
+					(Some((validator, total_reward_amount)), weight)
 				}
-
-				(
-					Some((validator, total_reward_amount)),
-					T::WeightInfo::pay_one_validator_reward(num_nominators as u32),
-				)
 			} else {
 				(None, Weight::from_parts(0u64, 0u64))
 			}
@@ -586,6 +602,50 @@ impl<T: Config> Pallet<T> {
 			// handle_delayed_payouts()
 			(None, Weight::from_parts(0u64, 0u64))
 		}
+	}
+
+	/// Resume the nominator payout that `cursor` points at.
+	fn pay_nominators(cursor: NominatorPayoutCursor<T::AccountId, BalanceOf<T>>) -> Weight {
+		let snapshot = <AtStake<T>>::get(cursor.round, &cursor.validator);
+		Self::pay_nominators_of(cursor, snapshot)
+	}
+
+	/// Pay at most `MaxNominatorPayoutsPerBlock` nominators of `snapshot` from `cursor.next`, and
+	/// leave a cursor for the next block if any are left. Each payout reads accounts that are
+	/// rarely in cache, so paying a large validator in one block takes seconds.
+	fn pay_nominators_of(
+		cursor: NominatorPayoutCursor<T::AccountId, BalanceOf<T>>,
+		snapshot: ValidatorSnapshot<T::AccountId, BalanceOf<T>>,
+	) -> Weight {
+		let limit = T::MaxNominatorPayoutsPerBlock::get().max(1) as usize;
+		let mut paid = 0usize;
+		for Bond { owner, amount } in
+			snapshot.nominations.iter().skip(cursor.next as usize).take(limit)
+		{
+			let nominator_stake_pct = Perbill::from_rational(*amount, snapshot.total);
+			let nominator_reward = nominator_stake_pct * cursor.amount_due;
+			if !nominator_reward.is_zero() {
+				Self::handle_nominator_reward_payout(
+					cursor.validator.clone(),
+					owner.clone(),
+					nominator_reward,
+				)
+				.expect("Graceful nominator reward payout");
+			}
+			paid += 1;
+		}
+
+		let next = cursor.next as usize + paid;
+		if next < snapshot.nominations.len() {
+			NominatorPayoutInProgress::<T>::put(NominatorPayoutCursor {
+				next: next as u32,
+				..cursor
+			});
+		} else {
+			NominatorPayoutInProgress::<T>::kill();
+			<AtStake<T>>::remove(cursor.round, &cursor.validator);
+		}
+		T::WeightInfo::pay_one_validator_reward(paid as u32)
 	}
 
 	/// Compute the top full and basic candidates in the CandidatePool and return
