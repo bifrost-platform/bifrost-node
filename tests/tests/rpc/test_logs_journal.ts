@@ -110,3 +110,20 @@ describeDevNode('Logs journal - --logs-journal-max-total-bytes', (context) => {
     expect(String(err?.message ?? err)).to.match(/incomplete reorg journal entry/);
   });
 }, false, 'Legacy', ['--logs-journal-max-total-bytes=100000']);
+
+describeDevNode('Logs journal - --max-past-logs', (context) => {
+  it('drops a log filter that matched more logs than allowed since its last poll', async function () {
+    const x = await deployEmitter(context);
+    const filter = await customWeb3Request(context.web3, 'eth_newFilter', [{ address: x }]);
+    const poll = (id: unknown) =>
+      customWeb3Request(context.web3, 'eth_getFilterChanges', [id]).then(() => null, (e) => e);
+
+    await emitLogs(context, x, 6); // over the limit of 5 set below
+    expect(String((await poll(filter))?.message)).to.match(/more than 5 results; recreate the filter/);
+    expect(String((await poll(filter))?.message)).to.match(/does not exist/);
+
+    const recreated = await customWeb3Request(context.web3, 'eth_newFilter', [{ address: x }]);
+    await emitLogs(context, x, 5);
+    expect(await customWeb3Request(context.web3, 'eth_getFilterChanges', [recreated])).to.have.lengthOf(5);
+  });
+}, false, 'Legacy', ['--max-past-logs=5']);
