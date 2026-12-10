@@ -354,7 +354,7 @@ where
 		telemetry: telemetry.as_mut(),
 		tracing_execute_block: None,
 	})
-	.ok();
+	.map(Some)?;
 
 	if is_authority {
 		let proposer_factory = sc_basic_authorship::ProposerFactory::new(
@@ -584,7 +584,7 @@ where
 			telemetry: telemetry.as_mut(),
 			tracing_execute_block: None,
 		})
-		.ok();
+		.map(Some)?;
 
 		let client_clone = client.clone();
 		let create_inherent_data_providers = Box::new(move |_, _| {

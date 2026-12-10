@@ -337,7 +337,7 @@ where
 		telemetry: telemetry.as_mut(),
 		tracing_execute_block: None,
 	})
-	.ok();
+	.map(Some)?;
 
 	if is_authority {
 		let proposer_factory = sc_basic_authorship::ProposerFactory::new(
