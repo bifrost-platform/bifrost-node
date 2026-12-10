@@ -388,6 +388,19 @@ impl<AccountId: PartialEq + Clone> DelayedCommissionSet<AccountId> {
 	}
 }
 
+#[derive(Clone, Encode, Decode, Debug, TypeInfo, MaxEncodedLen)]
+/// Where the nominator payout of a validator stopped, to be resumed in the next block
+pub struct NominatorPayoutCursor<AccountId, Balance> {
+	/// The round being paid
+	pub round: RoundIndex,
+	/// The validator whose `AtStake` snapshot is being paid
+	pub validator: AccountId,
+	/// The reward shared by the validator's nominators in proportion to their stake
+	pub amount_due: Balance,
+	/// Index of the next nominator to pay in the snapshot
+	pub next: u32,
+}
+
 #[derive(Default, Encode, Decode, Debug, TypeInfo, MaxEncodedLen)]
 /// Info needed to make delayed payments to stakers after round end
 pub struct DelayedPayout<Balance> {

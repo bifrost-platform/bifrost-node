@@ -970,8 +970,11 @@ parameter_types! {
 	pub const DefaultMaxSelectedFullCandidates: u32 = 10;
 	/// Default maximum basicvalidators selected per round, default at genesis.
 	pub const DefaultMaxSelectedBasicCandidates: u32 = 10;
-	/// Maximum top nominations per candidate.
-	pub const MaxTopNominationsPerCandidate: u32 = 2;
+	/// Most nominators paid in one block; 1 so tests cover payouts spanning several blocks.
+	pub const MaxNominatorPayoutsPerBlock: u32 = 1;
+	/// Maximum top nominations per candidate. 25 so tests can keep a payout of one nominator per
+	/// block running past a one-session round.
+	pub const MaxTopNominationsPerCandidate: u32 = 25;
 	/// Maximum bottom nominations per candidate.
 	pub const MaxBottomNominationsPerCandidate: u32 = 2;
 	/// Maximum nominations per nominator.
@@ -1016,6 +1019,7 @@ impl pallet_bfc_staking::Config for Runtime {
 	type DefaultMaxSelectedFullCandidates = DefaultMaxSelectedFullCandidates;
 	type DefaultMaxSelectedBasicCandidates = DefaultMaxSelectedBasicCandidates;
 	type MaxTopNominationsPerCandidate = MaxTopNominationsPerCandidate;
+	type MaxNominatorPayoutsPerBlock = MaxNominatorPayoutsPerBlock;
 	type MaxBottomNominationsPerCandidate = MaxBottomNominationsPerCandidate;
 	type MaxNominationsPerNominator = MaxNominationsPerNominator;
 	type DefaultFullValidatorCommission = DefaultFullValidatorCommission;
