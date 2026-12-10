@@ -3,7 +3,7 @@
 //! This module provides `BifrostFeeAdapter` which implements the `OnChargeEVMTransaction`
 //! trait from pallet-evm, enabling users to pay gas fees in ERC20 tokens.
 
-use crate::{Config, CurrentTxIndex, FeePaymentInfo, Pallet, PendingFeePayments, UserFeeToken};
+use crate::{Config, FeePaymentInfo, Pallet, PendingFeePayments, UserFeeToken};
 use frame_support::traits::{
 	tokens::{
 		currency::Currency,
@@ -82,15 +82,13 @@ where
 	///
 	/// This is called before transaction execution to secure the fee payment.
 	fn withdraw_fee(who: &H160, fee: U256) -> Result<Self::LiquidityInfo, Error<T>> {
-		// Get and increment transaction index for this block.
-		// This must be done for every transaction (including zero-fee ones)
-		// to keep the index in sync with pallet-ethereum's Pending storage.
-		let tx_index = CurrentTxIndex::<T>::get();
-		CurrentTxIndex::<T>::put(tx_index.saturating_add(1));
-
 		if fee.is_zero() {
 			return Ok(LiquidityInfo::None);
 		}
+
+		// The receipt index of the Ethereum transaction being executed: pallet-ethereum inserts
+		// it into `Pending` after execution, and internal calls never reach here (zero fee).
+		let tx_index = pallet_ethereum::Pending::<T>::count();
 
 		// Check if ERC20 fee payment is enabled (native oracle must be set)
 		if !Pallet::<T>::is_erc20_fee_enabled() {

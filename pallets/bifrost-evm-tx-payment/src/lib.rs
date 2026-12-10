@@ -65,8 +65,6 @@ pub mod pallet {
 		fn on_initialize(_n: BlockNumberFor<T>) -> Weight {
 			// Clear previous block's fee payment data at the start of new block.
 			let _ = PendingFeePayments::<T>::clear(u32::MAX, None);
-			// Reset transaction index counter for this block.
-			CurrentTxIndex::<T>::kill();
 			Weight::zero()
 		}
 
@@ -76,7 +74,7 @@ pub mod pallet {
 	}
 
 	#[pallet::config]
-	pub trait Config: frame_system::Config + pallet_evm::Config {
+	pub trait Config: frame_system::Config + pallet_evm::Config + pallet_ethereum::Config {
 		/// Origin that can manage accepted fee tokens (typically governance).
 		type AdminOrigin: EnsureOrigin<Self::RuntimeOrigin>;
 
@@ -127,12 +125,6 @@ pub mod pallet {
 	#[pallet::getter(fn last_fee_token_update)]
 	pub type LastFeeTokenUpdate<T: Config> =
 		StorageMap<_, Blake2_128Concat, H160, BlockNumberFor<T>, OptionQuery>;
-
-	/// Counter for tracking current transaction index within a block.
-	/// This is incremented each time `withdraw_fee` is called (for any fee payment type).
-	/// Cleared at the start of each block via `on_initialize`.
-	#[pallet::storage]
-	pub type CurrentTxIndex<T: Config> = StorageValue<_, u32, ValueQuery>;
 
 	/// Fee payment information indexed by user address and transaction index.
 	///
