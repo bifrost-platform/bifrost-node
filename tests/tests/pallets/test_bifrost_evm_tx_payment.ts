@@ -83,10 +83,12 @@ describeDevNode('pallet_bifrost_evm_tx_payment - ERC20 fees', (context) => {
       txResults.map((hash) => customWeb3Request(context.web3, 'eth_getTransactionReceipt', [hash])),
     );
     expect(receipts.map((r) => r.blockHash)).to.deep.equal([receipts[0].blockHash, receipts[0].blockHash]);
-    expect(receipts.map((r) => [r.from, r.transactionIndex])).to.deep.equal([
-      [alithWallet.address.toLowerCase(), '0x0'],
-      [baltatharWallet.address.toLowerCase(), '0x1'],
+    expect(receipts.map((r) => r.from)).to.deep.equal([
+      alithWallet.address.toLowerCase(),
+      baltatharWallet.address.toLowerCase(),
     ]);
+    // same gas price, so the pool may put either one first
+    expect(receipts.map((r) => r.transactionIndex).sort()).to.deep.equal(['0x0', '0x1']);
     for (const receipt of receipts) {
       expect(receipt.alternativeFeePayment?.token, `fee of ${receipt.from}`).to.equal(token.toLowerCase());
     }
@@ -95,5 +97,29 @@ describeDevNode('pallet_bifrost_evm_tx_payment - ERC20 fees', (context) => {
     expect(await nonce(alithWallet.address)).to.equal(alithNonce + 1);
     expect(await nonce(baltatharWallet.address)).to.equal(baltatharNonce + 1);
     expect(await nonce(collector)).to.equal(collectorNonce);
+  });
+
+  it('traces only the transaction itself, not the calls that move its ERC20 fee', async function () {
+    const from = alithWallet.address.toLowerCase();
+    const to = ethers.Wallet.createRandom().address.toLowerCase();
+    const { txResults } = await context.createBlock({
+      transactions: [await sign(alithWallet, { nonce: await nonce(from), to, value: 1n, gasLimit: 30_000n })],
+    });
+    const [hash] = txResults;
+    const receipt: any = await customWeb3Request(context.web3, 'eth_getTransactionReceipt', [hash]);
+    expect(receipt.alternativeFeePayment?.token).to.equal(token.toLowerCase());
+
+    const call: any = await customWeb3Request(context.web3, 'debug_traceTransaction', [hash, { tracer: 'callTracer' }]);
+    expect([call.from, call.to?.toLowerCase(), BigInt(call.value)]).to.deep.equal([from, to, 1n]);
+    expect(call.calls ?? []).to.be.empty;
+
+    // `to` has no code, so every opcode step would come from the fee calls
+    const steps: any = await customWeb3Request(context.web3, 'debug_traceTransaction', [hash]);
+    expect(steps.structLogs).to.be.empty;
+
+    const traces: any[] = await customWeb3Request(context.web3, 'trace_transaction', [hash]);
+    expect(traces.map((t) => [t.action.from, t.action.to?.toLowerCase(), BigInt(t.action.value)])).to.deep.equal([
+      [from, to, 1n],
+    ]);
   });
 });
