@@ -420,20 +420,17 @@ impl<T: Config> Pallet<T> {
 	/// * cleaning up when payouts are done
 	/// * returns the weight consumed by pay_one_validator_reward if applicable
 	/// * runs at every block
-	pub fn handle_delayed_payouts(now: RoundIndex) -> Weight {
-		// now: current round index
-		let delay = T::RewardPaymentDelay::get();
-
-		// don't underflow uint
-		if now < delay {
-			return Weight::from_parts(0u64, 0u64);
-		}
-		let round_to_payout = now - delay;
-
+	pub fn handle_delayed_payouts() -> Weight {
 		// finish the validator whose nominators did not fit in the previous block first
 		if let Some(cursor) = NominatorPayoutInProgress::<T>::get() {
 			return Self::pay_nominators(cursor);
 		}
+
+		// the oldest round first: a payout can outlast the round after it, and moving on to the
+		// next round would leave the rest of the older one unpaid
+		let Some(round_to_payout) = <DelayedPayouts<T>>::iter_keys().min() else {
+			return Weight::from_parts(0u64, 0u64);
+		};
 
 		if let Some(payout_info) = DelayedPayouts::<T>::get(round_to_payout) {
 			let result = Self::pay_one_validator_reward(round_to_payout, payout_info);
@@ -529,13 +526,17 @@ impl<T: Config> Pallet<T> {
 					<UnstakingNominations<T>>::insert(&c.new, unstaking_nominations);
 				}
 				// replace `AwardedPts` and `AtStake` for every round whose payout is still
-				// pending (`now - RewardPaymentDelay ..= now`). Both must be migrated in
+				// pending (from the oldest unpaid round to `now`). Both must be migrated in
 				// lockstep: `pay_one_validator_reward` looks up the points and the stake
 				// snapshot under the same key, so migrating only `now` would leave the
 				// delayed round(s) with points under `c.new` but the snapshot stranded
 				// under `c.old`, causing the validator to be paid out as a solo validator
 				// and the nominators' share to be redirected to the validator stash.
-				let oldest_pending_round = now.saturating_sub(T::RewardPaymentDelay::get());
+				// a payout can outlast the round after it, so an older round can still be unpaid
+				let oldest_pending_round = <DelayedPayouts<T>>::iter_keys()
+					.min()
+					.unwrap_or(now)
+					.min(now.saturating_sub(T::RewardPaymentDelay::get()));
 				for round in oldest_pending_round..=now {
 					if <AwardedPts<T>>::contains_key(round, &c.old) {
 						let points = <AwardedPts<T>>::take(round, &c.old);
@@ -649,7 +650,9 @@ impl<T: Config> Pallet<T> {
 					(Some((validator, total_reward_amount)), weight)
 				}
 			} else {
-				(None, Weight::from_parts(0u64, 0u64))
+				// left the candidate pool before its payout: skip it, not the rest of the round
+				<AtStake<T>>::remove(round_to_payout, &validator);
+				(Some((validator, Zero::zero())), T::WeightInfo::pay_one_validator_reward(0))
 			}
 		} else {
 			// Note that we don't clean up storage here; it is cleaned up in
