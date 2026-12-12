@@ -974,6 +974,146 @@ describeDevNode('pallet_bfc_staking - controller change during a multi-block pay
   });
 });
 
+describeDevNode('pallet_bfc_staking - payouts that outlast the next round', (context) => {
+  // One nominator is paid per block and a round lasts 20 blocks, so alith's 22 nominators are
+  // still being paid when the round after the paid one ends.
+  const ROUND_LENGTH = 20;
+  const NOMINATORS = ROUND_LENGTH + 2;
+
+  const keyring = new Keyring({ type: 'ethereum' });
+  const alith = keyring.addFromUri(TEST_CONTROLLERS[0].private);
+  const nominators = Array.from({ length: NOMINATORS }, (_, i) => keyring.addFromUri(ethers.id(`outlast-nominator-${i}`)));
+  const newController = keyring.addFromUri(ethers.id('outlast-new-controller'));
+
+  // a round's validators are paid in `AwardedPts` storage order
+  const order = (account: string) => context.polkadotApi.query.bfcStaking.awardedPts.key(0, account);
+  // earned points in the paid round, then left the candidate pool: paid before alith
+  let departed = '';
+  // a candidate paid after alith, once the round after the paid one is over
+  let later = { controller: alith, stash: alith };
+
+  let paidRound = 0;
+
+  const currentRound = async () => {
+    const rawRound: any = await context.polkadotApi.query.bfcStaking.round();
+    return rawRound.currentRoundIndex.toNumber();
+  };
+  const isPending = async (round: number) => {
+    const rawPayout: any = await context.polkadotApi.query.bfcStaking.delayedPayouts(round);
+    return rawPayout.isSome;
+  };
+  const snapshotSize = async (round: number, validator: string) => {
+    const rawSnapshot: any = await context.polkadotApi.query.bfcStaking.atStake(round, validator);
+    return rawSnapshot.nominations.length;
+  };
+
+  before('should give alith 22 nominators and add a second candidate', async function () {
+    this.timeout(120000);
+
+    for (let i = 0; !departed; i++) {
+      const address = new ethers.Wallet(ethers.id(`outlast-departed-${i}`)).address;
+      if (order(address) < order(alith.address)) {
+        departed = address;
+      }
+    }
+    const index = TEST_CONTROLLERS.findIndex((key, i) => i > 0 && order(key.public) > order(alith.address));
+    later = {
+      controller: keyring.addFromUri(TEST_CONTROLLERS[index].private),
+      stash: keyring.addFromUri(TEST_STASHES[index].private),
+    };
+
+    await context.polkadotApi.tx.sudo.sudo(
+      context.polkadotApi.tx.bfcStaking.setBlocksPerRound(ROUND_LENGTH),
+    ).signAndSend(alith);
+    await context.createBlock();
+
+    const stake = new BigNumber(DEFAULT_STAKING_AMOUNT).dividedBy(10);
+    const candidateStake = new BigNumber(MIN_BASIC_CANDIDATE_STAKING_AMOUNT);
+    await context.polkadotApi.tx.utility.batchAll([
+      context.polkadotApi.tx.balances.transferKeepAlive(later.stash.address, candidateStake.multipliedBy(2).toFixed()),
+      ...nominators.map((nominator) => context.polkadotApi.tx.balances.transferKeepAlive(nominator.address, stake.multipliedBy(2).toFixed())),
+    ]).signAndSend(alith);
+    await context.createBlock();
+
+    await context.polkadotApi.tx.bfcStaking
+      .joinCandidates(later.controller.address, null, candidateStake.toFixed(), 1)
+      .signAndSend(later.stash);
+    for (const nominator of nominators) {
+      await context.polkadotApi.tx.bfcStaking.nominate(alith.address, stake.toFixed(), NOMINATORS, 0).signAndSend(nominator);
+    }
+    await context.createBlock();
+    expect(await getExtrinsicResult(context, 'bfcStaking', 'joinCandidates')).equal(null);
+
+    paidRound = (await currentRound()) + 1;
+    await jumpToRound(context, paidRound);
+    expect(await snapshotSize(paidRound, alith.address)).equal(NOMINATORS);
+
+    // only the block author earns points on the dev node, so give the other two some, and the
+    // departed validator a snapshot like the one it would have left behind
+    const awardedPts = context.polkadotApi.query.bfcStaking.awardedPts;
+    const atStake = context.polkadotApi.query.bfcStaking.atStake;
+    const points = context.polkadotApi.createType('u32', 5).toHex();
+    const snapshot = (await atStake(paidRound, alith.address)).toHex();
+    await context.polkadotApi.tx.sudo.sudo(
+      context.polkadotApi.tx.system.setStorage([
+        [awardedPts.key(paidRound, departed), points],
+        [atStake.key(paidRound, departed), snapshot],
+        [awardedPts.key(paidRound, later.controller.address), points],
+      ]),
+    ).signAndSend(alith);
+    await context.createBlock();
+    expect(await snapshotSize(paidRound, departed)).equal(NOMINATORS);
+  });
+
+  it('should finish the paid round before the next one, skipping a validator that left', async function () {
+    this.timeout(180000);
+
+    // rounds in which each account was rewarded
+    const rewards: Record<string, number[]> = {};
+    let controllerChanged = false;
+    for (let i = 0; i < 200; i++) {
+      await context.createBlock();
+      const round = await currentRound();
+      const events: any = await context.polkadotApi.query.system.events();
+      for (const { event } of events) {
+        if (event.section === 'bfcStaking' && event.method === 'Rewarded') {
+          (rewards[event.data[0].toString().toLowerCase()] ??= []).push(round);
+        }
+      }
+
+      // the second candidate changes its controller while the paid round is still being paid:
+      // the change applies when the round after next starts
+      if (round === paidRound + 1 && !controllerChanged) {
+        controllerChanged = true;
+        await context.polkadotApi.tx.bfcStaking.setController(newController.address).signAndSend(later.stash);
+      }
+
+      // the next round is pending once the round after next starts
+      if (round >= paidRound + 2 && !(await isPending(paidRound)) && !(await isPending(paidRound + 1))) {
+        break;
+      }
+    }
+    const rawCandidate: any = await context.polkadotApi.query.bfcStaking.candidateInfo(newController.address);
+    expect(rawCandidate.isSome).equal(true);
+
+    // every nominator is paid once for each round, the departed validator's snapshot adding nothing
+    for (const nominator of nominators) {
+      expect(rewards[nominator.address.toLowerCase()], nominator.address).to.have.lengthOf(2);
+    }
+    // the second candidate is paid after alith, under its new controller
+    const laterRewards = rewards[later.stash.address.toLowerCase()] ?? [];
+    expect(laterRewards).to.have.lengthOf(1);
+    expect(laterRewards[0]).to.be.at.least(paidRound + 2);
+
+    // and the paid round is cleaned up
+    const rawPoints: any = await context.polkadotApi.query.bfcStaking.points(paidRound);
+    expect(rawPoints.toNumber()).equal(0);
+    expect(await context.polkadotApi.query.bfcStaking.awardedPts.keys(paidRound)).to.be.empty;
+    expect(await snapshotSize(paidRound, alith.address)).equal(0);
+    expect(await snapshotSize(paidRound, departed)).equal(0);
+  });
+});
+
 describeDevNode('pallet_bfc_staking - validator selection', (context) => {
   const keyring = new Keyring({ type: 'ethereum' });
   const alith = keyring.addFromUri(TEST_CONTROLLERS[0].private);

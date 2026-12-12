@@ -686,8 +686,8 @@ pub mod pallet {
 				// Refresh the current state of the total stake snapshot
 				Self::refresh_total_snapshot(round.current_round_index);
 
-				// Handle the delayed payouts for the previous round
-				weight += Self::handle_delayed_payouts(round.current_round_index);
+				// Pay the delayed rewards of the oldest round still being paid
+				weight += Self::handle_delayed_payouts();
 			});
 
 			weight

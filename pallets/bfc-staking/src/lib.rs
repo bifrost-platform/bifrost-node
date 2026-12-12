@@ -12,9 +12,11 @@
 //! `T::RewardPaymentDelay` rounds ago
 //! * a new set of validators is chosen from the candidates
 //!
-//! Immediately following a round change, payments are made once-per-block until all payments have
-//! been made. In each such block, one validator is chosen for a rewards payment and is paid along
-//! with each of its top `T::MaxTopNominationsPerCandidate` nominators.
+//! Following a round change, payments are made once-per-block until all payments have been made,
+//! oldest round first. In each such block, one validator is chosen for a rewards payment and is
+//! paid along with up to `T::MaxNominatorPayoutsPerBlock` of its top nominators. The rest of its
+//! nominators are paid in the next blocks, so a round's payout can run past the start of the round
+//! after it.
 //!
 //! To join the set of candidates, call `join_candidates` with `bond >= MinCandidateStk`.
 //! To leave the set of candidates, call `schedule_leave_candidates`. If the call succeeds,
