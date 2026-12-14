@@ -7,7 +7,7 @@ pub mod v6 {
 
 	pub struct MigrateToV6<T>(PhantomData<T>);
 
-	#[derive(Clone, Eq, PartialEq, Encode, Decode, RuntimeDebug, TypeInfo)]
+	#[derive(Clone, Eq, PartialEq, Encode, Decode, Debug, TypeInfo)]
 	/// The change request for a specific nomination.
 	pub struct OldNominationRequest<AccountId, Balance> {
 		/// The validator who owns this nomination
@@ -21,7 +21,7 @@ pub mod v6 {
 		pub action: NominationChange,
 	}
 
-	#[derive(Clone, Encode, PartialEq, Decode, RuntimeDebug, TypeInfo)]
+	#[derive(Clone, Encode, PartialEq, Decode, Debug, TypeInfo)]
 	/// Pending requests to mutate nominations for each nominator
 	pub struct OldPendingNominationRequests<AccountId, Balance> {
 		/// Number of pending revocations (necessary for determining whether revoke is exit)
@@ -32,7 +32,7 @@ pub mod v6 {
 		pub less_total: Balance,
 	}
 
-	#[derive(Clone, Encode, Decode, RuntimeDebug, TypeInfo)]
+	#[derive(Clone, Encode, Decode, Debug, TypeInfo)]
 	/// Nominator state
 	pub struct OldNominator<AccountId, Balance> {
 		/// Nominator account

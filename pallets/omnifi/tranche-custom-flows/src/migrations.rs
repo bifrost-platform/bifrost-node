@@ -36,21 +36,21 @@ pub mod v2 {
 	pub mod old {
 		use super::*;
 
-		#[derive(Clone, Encode, Decode, PartialEq, RuntimeDebug)]
+		#[derive(Clone, Encode, Decode, PartialEq, Debug)]
 		pub struct Attempt<BlockNumber> {
 			pub tx: EvmTxRecord<BlockNumber>,
 			pub success: bool,
 			pub metadata: BoundedVec<u8, ConstU32<MAX_ATTEMPT_METADATA>>,
 		}
 
-		#[derive(Clone, Encode, Decode, PartialEq, RuntimeDebug)]
+		#[derive(Clone, Encode, Decode, PartialEq, Debug)]
 		pub struct SlotRecord<BlockNumber> {
 			pub satisfied: bool,
 			pub metadata: BoundedVec<u8, ConstU32<MAX_SLOT_METADATA>>,
 			pub attempts: BoundedVec<Attempt<BlockNumber>, ConstU32<MAX_ATTEMPTS>>,
 		}
 
-		#[derive(Clone, Encode, Decode, PartialEq, RuntimeDebug)]
+		#[derive(Clone, Encode, Decode, PartialEq, Debug)]
 		pub struct FlowInstance<BlockNumber> {
 			pub opened_at: BlockNumber,
 			pub investor: Option<H160>,

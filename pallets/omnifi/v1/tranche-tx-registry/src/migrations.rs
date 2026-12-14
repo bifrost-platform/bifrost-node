@@ -14,7 +14,6 @@ use frame_system::pallet_prelude::BlockNumberFor;
 use parity_scale_codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
 use scale_info::TypeInfo;
 use sp_core::{H160, H256, U256};
-use sp_runtime::RuntimeDebug;
 use sp_std::{marker::PhantomData, vec::Vec};
 
 pub(crate) const LOG_TARGET: &str = "runtime::tranche-tx-registry";
@@ -74,7 +73,7 @@ pub mod v1 {
 		DecodeWithMemTracking,
 		PartialEq,
 		Eq,
-		RuntimeDebug,
+		Debug,
 		TypeInfo,
 		MaxEncodedLen,
 	)]
@@ -181,7 +180,7 @@ pub mod v2 {
 		DecodeWithMemTracking,
 		PartialEq,
 		Eq,
-		RuntimeDebug,
+		Debug,
 		TypeInfo,
 		MaxEncodedLen,
 	)]
@@ -216,7 +215,7 @@ pub mod v2 {
 		DecodeWithMemTracking,
 		PartialEq,
 		Eq,
-		RuntimeDebug,
+		Debug,
 		TypeInfo,
 		MaxEncodedLen,
 		Default,
@@ -246,7 +245,7 @@ pub mod v2 {
 		DecodeWithMemTracking,
 		PartialEq,
 		Eq,
-		RuntimeDebug,
+		Debug,
 		TypeInfo,
 		MaxEncodedLen,
 		Default,
@@ -280,7 +279,7 @@ pub mod v2 {
 		DecodeWithMemTracking,
 		PartialEq,
 		Eq,
-		RuntimeDebug,
+		Debug,
 		TypeInfo,
 		MaxEncodedLen,
 	)]
@@ -460,7 +459,7 @@ pub mod v3 {
 		DecodeWithMemTracking,
 		PartialEq,
 		Eq,
-		RuntimeDebug,
+		Debug,
 		TypeInfo,
 		MaxEncodedLen,
 	)]
@@ -496,7 +495,7 @@ pub mod v3 {
 		DecodeWithMemTracking,
 		PartialEq,
 		Eq,
-		RuntimeDebug,
+		Debug,
 		TypeInfo,
 		MaxEncodedLen,
 		Default,

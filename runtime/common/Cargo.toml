@@ -9,7 +9,6 @@ license = { workspace = true }
 repository = { workspace = true }
 
 [dependencies]
-log = { workspace = true }
 parity-scale-codec = { workspace = true }
 scale-info = { workspace = true }
 ethereum = { workspace = true }
@@ -45,7 +44,6 @@ precompile-tranche-tx-registry-v3 = { workspace = true }
 [features]
 default = ["std"]
 std = [
-	"log/std",
 	"scale-info/std",
 	"ethereum/std",
 	"log/std",

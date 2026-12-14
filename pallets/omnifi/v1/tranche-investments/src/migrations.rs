@@ -12,7 +12,7 @@ use frame_system::pallet_prelude::BlockNumberFor;
 use parity_scale_codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
 use scale_info::TypeInfo;
 use sp_core::{ConstU32, H160, U256};
-use sp_runtime::{BoundedVec, RuntimeDebug};
+use sp_runtime::BoundedVec;
 use sp_std::marker::PhantomData;
 
 pub(crate) const LOG_TARGET: &str = "runtime::tranche-investments";
@@ -45,7 +45,7 @@ pub mod v2 {
 		Decode,
 		DecodeWithMemTracking,
 		PartialEq,
-		RuntimeDebug,
+		Debug,
 		TypeInfo,
 		MaxEncodedLen,
 	)]
@@ -65,7 +65,7 @@ pub mod v2 {
 		Decode,
 		DecodeWithMemTracking,
 		PartialEq,
-		RuntimeDebug,
+		Debug,
 		TypeInfo,
 		MaxEncodedLen,
 	)]
@@ -91,7 +91,7 @@ pub mod v2 {
 		Decode,
 		DecodeWithMemTracking,
 		PartialEq,
-		RuntimeDebug,
+		Debug,
 		TypeInfo,
 		MaxEncodedLen,
 	)]
@@ -277,7 +277,7 @@ pub mod v3 {
 		Decode,
 		DecodeWithMemTracking,
 		PartialEq,
-		RuntimeDebug,
+		Debug,
 		TypeInfo,
 		MaxEncodedLen,
 	)]
@@ -298,7 +298,7 @@ pub mod v3 {
 		Decode,
 		DecodeWithMemTracking,
 		PartialEq,
-		RuntimeDebug,
+		Debug,
 		TypeInfo,
 		MaxEncodedLen,
 	)]
@@ -320,7 +320,7 @@ pub mod v3 {
 		Decode,
 		DecodeWithMemTracking,
 		PartialEq,
-		RuntimeDebug,
+		Debug,
 		TypeInfo,
 		MaxEncodedLen,
 	)]
