@@ -130,8 +130,13 @@ impl frame_support::traits::Get<Vec<H160>> for PrecompileAddresses {
 
 /// All migrations executed on runtime upgrade as a nested tuple of types implementing
 /// `OnRuntimeUpgrade`.
-type SingleBlockMigrations =
-	(bifrost_common_runtime::migrations::EnsurePrecompileCode<Runtime, PrecompileAddresses>,);
+type SingleBlockMigrations = (
+	bifrost_common_runtime::migrations::EnsurePrecompileCode<Runtime, PrecompileAddresses>,
+	// stable2611: collective proposal hash is now `hash((call, threshold))` (storage version 5)
+	bifrost_common_runtime::migrations::ClearMotionsToV5<Runtime, CouncilInstance>,
+	bifrost_common_runtime::migrations::ClearMotionsToV5<Runtime, TechCommitteeInstance>,
+	bifrost_common_runtime::migrations::ClearMotionsToV5<Runtime, RelayExecutiveInstance>,
+);
 
 /// Executive: handles dispatch to the various modules.
 pub type Executive = frame_executive::Executive<
@@ -170,7 +175,7 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
 	// The version of the authorship interface.
 	authoring_version: 1,
 	// The version of the runtime spec.
-	spec_version: 1_000_011,
+	spec_version: 1_000_012,
 	// The version of the implementation of the spec.
 	impl_version: 1,
 	// A list of supported runtime APIs along with their versions.
@@ -1529,3 +1534,85 @@ mod benches {
 
 bifrost_common_runtime::impl_common_runtime_apis!();
 bifrost_common_runtime::impl_self_contained_call!();
+
+#[cfg(test)]
+mod upgrade_tests {
+	use super::*;
+
+	/// From the live chain's on-chain storage versions (spec 1_000_011, read 2026-12-14; an absent
+	/// key reads as 0), the upgrade migrations leave every pallet at its in-code version.
+	#[test]
+	fn migrations_align_every_storage_version() {
+		use frame_support::traits::{
+			OnGenesis, OnRuntimeUpgrade, PalletsInfoAccess, STORAGE_VERSION_STORAGE_KEY_POSTFIX,
+		};
+		use sp_io::hashing::twox_128;
+		let key = |name: &str| {
+			[twox_128(name.as_bytes()), twox_128(STORAGE_VERSION_STORAGE_KEY_POSTFIX)].concat()
+		};
+		let versions = || {
+			AllPalletsWithSystem::infos()
+				.into_iter()
+				.map(|p| {
+					(p.name, frame_support::storage::unhashed::get_or_default::<u16>(&key(p.name)))
+				})
+				.collect::<Vec<_>>()
+		};
+		let live: &[(&str, u16)] = &[
+			("System", 0),
+			("Timestamp", 0),
+			("Aura", 0),
+			("Authorship", 0),
+			("Session", 1),
+			("Historical", 1),
+			("Offences", 1),
+			("ImOnline", 1),
+			("Grandpa", 5),
+			("Balances", 1),
+			("TransactionPayment", 0),
+			("RelayManager", 4),
+			("BfcStaking", 6),
+			("BfcUtility", 4),
+			("BfcOffences", 3),
+			("Utility", 0),
+			("Identity", 2),
+			("SafeMode", 0),
+			("TxPause", 0),
+			("EVM", 0),
+			("Ethereum", 0),
+			("BaseFee", 0),
+			("Scheduler", 4),
+			("Council", 4),
+			("TechnicalCommittee", 4),
+			("CouncilMembership", 4),
+			("TechnicalMembership", 4),
+			("Treasury", 0),
+			("Preimage", 1),
+			("RelayExecutive", 4),
+			("RelayExecutiveMembership", 4),
+			("BtcSocketQueue", 7),
+			("BtcRegistrationPool", 2),
+			("Blaze", 14),
+			("BifrostTransactionPayment", 2),
+			("CCCPRelayQueue", 17),
+			("OracleRegistry", 1),
+			("TrancheSystem", 7),
+			("TranchePermissions", 2),
+			("TrancheInvestmentsV2", 0),
+			("TrancheTxRegistryV3", 2),
+			("Sudo", 0),
+			("MultiBlockMigrations", 0),
+		];
+		sp_io::TestExternalities::default().execute_with(|| {
+			<AllPalletsWithSystem as OnGenesis>::on_genesis(); // stamps every in-code version
+			let in_code = versions();
+			assert_eq!(in_code.len(), live.len());
+			for (name, version) in live {
+				frame_support::storage::unhashed::put(&key(name), version);
+			}
+
+			SingleBlockMigrations::on_runtime_upgrade();
+			assert_eq!(versions(), in_code);
+		});
+	}
+}

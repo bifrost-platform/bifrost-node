@@ -181,7 +181,7 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
 	authoring_version: 1,
 	// The version of the runtime spec, encoded as semver `MAJOR_MINOR_PATCH` with three digits
 	// per minor/patch: `1_000_000` = v1.0.0, `1_002_003` = v1.2.3.
-	spec_version: 1_000_005,
+	spec_version: 1_000_006,
 	// The version of the implementation of the spec.
 	impl_version: 1,
 	// A list of supported runtime APIs along with their versions.
@@ -1077,6 +1077,72 @@ mod tests {
 				call.pre_dispatch_self_contained(&who, &info, 0),
 				Some(Err(InvalidTransaction::Call.into()))
 			);
+		});
+	}
+}
+
+#[cfg(test)]
+mod upgrade_tests {
+	use super::*;
+
+	/// From the live chain's on-chain storage versions (spec 1_000_003, read 2026-12-14; an absent
+	/// key reads as 0), the upgrade migrations leave every pallet at its in-code version.
+	#[test]
+	fn migrations_align_every_storage_version() {
+		use frame_support::traits::{
+			OnGenesis, OnRuntimeUpgrade, PalletsInfoAccess, STORAGE_VERSION_STORAGE_KEY_POSTFIX,
+		};
+		use sp_io::hashing::twox_128;
+		let key = |name: &str| {
+			[twox_128(name.as_bytes()), twox_128(STORAGE_VERSION_STORAGE_KEY_POSTFIX)].concat()
+		};
+		let versions = || {
+			AllPalletsWithSystem::infos()
+				.into_iter()
+				.map(|p| {
+					(p.name, frame_support::storage::unhashed::get_or_default::<u16>(&key(p.name)))
+				})
+				.collect::<Vec<_>>()
+		};
+		let live: &[(&str, u16)] = &[
+			("System", 0),
+			("Timestamp", 0),
+			("Aura", 0),
+			("Authorship", 0),
+			("Session", 1),
+			("Historical", 1),
+			("Offences", 1),
+			("ImOnline", 1),
+			("Grandpa", 5),
+			("Balances", 1),
+			("TransactionPayment", 0),
+			("RelayManager", 4),
+			("BfcUtility", 4),
+			("PermissionedAuthority", 1),
+			("Utility", 0),
+			("SafeMode", 0),
+			("TxPause", 0),
+			("EVM", 0),
+			("Ethereum", 0),
+			("BaseFee", 0),
+			("CCCPRelayQueue", 17),
+			("OracleRegistry", 1),
+			("TrancheSystem", 7),
+			("TranchePermissions", 2),
+			("TrancheInvestmentsV2", 0),
+			("TrancheTxRegistryV3", 2),
+			("Sudo", 0),
+		];
+		sp_io::TestExternalities::default().execute_with(|| {
+			<AllPalletsWithSystem as OnGenesis>::on_genesis(); // stamps every in-code version
+			let in_code = versions();
+			assert_eq!(in_code.len(), live.len());
+			for (name, version) in live {
+				frame_support::storage::unhashed::put(&key(name), version);
+			}
+
+			SingleBlockMigrations::on_runtime_upgrade();
+			assert_eq!(versions(), in_code);
 		});
 	}
 }
