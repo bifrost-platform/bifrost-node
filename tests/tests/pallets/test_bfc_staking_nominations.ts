@@ -2,6 +2,7 @@ import BigNumber from 'bignumber.js';
 import { expect } from 'chai';
 
 import { Keyring } from '@polkadot/api';
+import { xxhashAsHex } from '@polkadot/util-crypto';
 
 import {
   DEFAULT_STAKING_AMOUNT, MIN_NOMINATOR_STAKING_AMOUNT
@@ -11,7 +12,24 @@ import { getExtrinsicResult } from '../extrinsics';
 import { describeDevNode } from '../set_dev_node';
 import { jumpToRound } from '../utils';
 
+// The dev runtime keeps 25 top nominations per candidate for the multi-block payout tests;
+// these tests rely on 2, so each node lowers its `MaxTopNominationsPerCandidate` storage parameter.
+function useTwoTopNominations(context: any) {
+  before('should lower the top nominations per candidate to 2', async function () {
+    const alith = new Keyring({ type: 'ethereum' }).addFromUri(TEST_CONTROLLERS[0].private);
+    const key = xxhashAsHex(':MaxTopNominationsPerCandidate:', 128);
+    await context.polkadotApi.tx.sudo.sudo(
+      context.polkadotApi.tx.system.setStorage([[key, '0x02000000']]),
+    ).signAndSend(alith);
+    await context.createBlock();
+    const stored: any = await context.polkadotApi.rpc.state.getStorage(key);
+    expect(stored.unwrap().toHex()).equal('0x02000000');
+  });
+}
+
 describeDevNode('pallet_bfc_staking - nominations', (context) => {
+  useTwoTopNominations(context);
+
   const keyring = new Keyring({ type: 'ethereum' });
   const alith = keyring.addFromUri(TEST_CONTROLLERS[0].private);
   const baltathar = keyring.addFromUri(TEST_CONTROLLERS[1].private);
@@ -468,6 +486,14 @@ describeDevNode('pallet_bfc_staking - nominations', (context) => {
   it('should successfully cancel nomination request - decrease (ethan)', async function () {
     const less = new BigNumber(DEFAULT_STAKING_AMOUNT).dividedBy(10); // 100 BFC
 
+    // nominators are paid one per block: finish the payout so no compounding lands in the cancel block
+    while (
+      (await context.polkadotApi.query.bfcStaking.nominatorPayoutInProgress() as any).isSome
+      || (await context.polkadotApi.query.bfcStaking.delayedPayouts.keys()).length > 0
+    ) {
+      await context.createBlock();
+    }
+
     const rawNominatorStateBefore: any = await context.polkadotApi.query.bfcStaking.nominatorState(ethan.address);
     const nominatorStateBefore = rawNominatorStateBefore.unwrap().toJSON();
     const nominatorRequestsBefore = rawNominatorStateBefore.unwrap().requests.toJSON();
@@ -811,6 +837,8 @@ describeDevNode('pallet_bfc_staking - nominations', (context) => {
 });
 
 describeDevNode('pallet_bfc_staking - candidate leave (while decreasing. last nomination)', (context) => {
+  useTwoTopNominations(context);
+
   const keyring = new Keyring({ type: 'ethereum' });
   const ethan = keyring.addFromUri(TEST_CONTROLLERS[4].private);
 
@@ -905,6 +933,8 @@ describeDevNode('pallet_bfc_staking - candidate leave (while decreasing. last no
 });
 
 describeDevNode('pallet_bfc_staking - candidate leave (while decreasing. not last nomination)', (context) => {
+  useTwoTopNominations(context);
+
   const keyring = new Keyring({ type: 'ethereum' });
   const alith = keyring.addFromUri(TEST_CONTROLLERS[0].private);
   const ethan = keyring.addFromUri(TEST_CONTROLLERS[4].private);
@@ -989,6 +1019,8 @@ describeDevNode('pallet_bfc_staking - candidate leave (while decreasing. not las
 });
 
 describeDevNode('pallet_bfc_staking - candidate leave (while revoking)', (context) => {
+  useTwoTopNominations(context);
+
   const keyring = new Keyring({ type: 'ethereum' });
   const alith = keyring.addFromUri(TEST_CONTROLLERS[0].private);
   const dorothy = keyring.addFromUri(TEST_CONTROLLERS[3].private);
@@ -1078,6 +1110,8 @@ describeDevNode('pallet_bfc_staking - candidate leave (while revoking)', (contex
 });
 
 describeDevNode('pallet_bfc_staking - candidate leave (while leaving)', (context) => {
+  useTwoTopNominations(context);
+
   const keyring = new Keyring({ type: 'ethereum' });
   const alith = keyring.addFromUri(TEST_CONTROLLERS[0].private);
   const dorothy = keyring.addFromUri(TEST_CONTROLLERS[3].private);
@@ -1176,6 +1210,8 @@ describeDevNode('pallet_bfc_staking - candidate leave (while leaving)', (context
 });
 
 describeDevNode('pallet_bfc_staking - cancel failures (revoke)', (context) => {
+  useTwoTopNominations(context);
+
   const keyring = new Keyring({ type: 'ethereum' });
   const alith = keyring.addFromUri(TEST_CONTROLLERS[0].private);
   const baltathar = keyring.addFromUri(TEST_CONTROLLERS[1].private);
@@ -1253,6 +1289,8 @@ describeDevNode('pallet_bfc_staking - cancel failures (revoke)', (context) => {
 });
 
 describeDevNode('pallet_bfc_staking - cancel failures (leave)', (context) => {
+  useTwoTopNominations(context);
+
   const keyring = new Keyring({ type: 'ethereum' });
   const alith = keyring.addFromUri(TEST_CONTROLLERS[0].private);
   const baltathar = keyring.addFromUri(TEST_CONTROLLERS[1].private);
@@ -1330,6 +1368,8 @@ describeDevNode('pallet_bfc_staking - cancel failures (leave)', (context) => {
 });
 
 describeDevNode('pallet_bfc_staking - bond more with existing pending requests', (context) => {
+  useTwoTopNominations(context);
+
   const keyring = new Keyring({ type: 'ethereum' });
   const alith = keyring.addFromUri(TEST_CONTROLLERS[0].private);
   // const baltathar = keyring.addFromUri(TEST_CONTROLLERS[1].private);
@@ -1524,6 +1564,8 @@ describeDevNode('pallet_bfc_staking - bond more with existing pending requests',
 });
 
 describeDevNode('pallet_bfc_staking - revoke last nomination', (context) => {
+  useTwoTopNominations(context);
+
   const keyring = new Keyring({ type: 'ethereum' });
   const alith = keyring.addFromUri(TEST_CONTROLLERS[0].private);
   const ethan = keyring.addFromUri(TEST_CONTROLLERS[4].private);

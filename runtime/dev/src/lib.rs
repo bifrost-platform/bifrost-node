@@ -982,8 +982,9 @@ parameter_types! {
 	/// Most nominators paid in one block; 1 so tests cover payouts spanning several blocks.
 	pub const MaxNominatorPayoutsPerBlock: u32 = 1;
 	/// Maximum top nominations per candidate. 25 so tests can keep a payout of one nominator per
-	/// block running past a one-session round.
-	pub const MaxTopNominationsPerCandidate: u32 = 25;
+	/// block running past a one-session round. A storage parameter so stage's nominations tests
+	/// can lower it to 2 with `system.set_storage`.
+	pub storage MaxTopNominationsPerCandidate: u32 = 25;
 	/// Maximum bottom nominations per candidate.
 	pub const MaxBottomNominationsPerCandidate: u32 = 1;
 	/// Maximum nominations per nominator.

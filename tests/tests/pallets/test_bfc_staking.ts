@@ -958,12 +958,15 @@ describeDevNode('pallet_bfc_staking - controller change during a multi-block pay
     const running = await cursor();
     expect(running?.validator.toLowerCase()).equal(newAlith.address.toLowerCase());
     expect(running?.next).equal(NOMINATORS - 1);
-    const events: any = await context.polkadotApi.query.system.events();
-    const increased = events
-      .filter(({ event }: any) => event.section === 'bfcStaking' && event.method === 'NominationIncreased')
-      .map(({ event }: any) => event.data.toJSON());
-    expect(increased).to.have.lengthOf(1);
-    expect(String(increased[0][1]).toLowerCase()).equal(newAlith.address.toLowerCase());
+    // stage's compounding emits no `NominationIncreased`: the nominator paid in this block holds
+    // more than its stake under the new controller, the next one still holds exactly its stake
+    const stake = new BigNumber(DEFAULT_STAKING_AMOUNT).dividedBy(10);
+    const nominationTo = async (nominator: string) => {
+      const rawNominatorState: any = await context.polkadotApi.query.bfcStaking.nominatorState(nominator);
+      return new BigNumber(rawNominatorState.unwrap().toJSON().nominations[newAlith.address].toString());
+    };
+    expect((await nominationTo(nominators[NOMINATORS - 2].address)).gt(stake)).equal(true);
+    expect((await nominationTo(nominators[NOMINATORS - 1].address)).toFixed()).equal(stake.toFixed());
 
     // the last nominator is paid in the next block, which removes the cursor and the snapshot
     await context.createBlock();
