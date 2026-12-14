@@ -2,9 +2,9 @@ use crate::BoundedBitcoinAddress;
 
 use parity_scale_codec::{Decode, DecodeWithMemTracking, Encode};
 use scale_info::{prelude::string::String, TypeInfo};
-use sp_core::{RuntimeDebug, H256};
+use sp_core::H256;
 
-#[derive(Decode, Encode, DecodeWithMemTracking, TypeInfo, Clone, PartialEq, Eq, RuntimeDebug)]
+#[derive(Decode, Encode, DecodeWithMemTracking, TypeInfo, Clone, PartialEq, Eq, Debug)]
 /// The information of a UTXO.
 pub struct UtxoInfo {
 	/// The txid of the UTXO.
@@ -17,7 +17,7 @@ pub struct UtxoInfo {
 	pub address: BoundedBitcoinAddress,
 }
 
-#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, RuntimeDebug)]
+#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, Debug)]
 /// The information of a UTXO. (with size & script)
 pub struct UtxoInfoWithSize {
 	/// The UTXO hash. (=keccak256(txid, vout, amount, address))

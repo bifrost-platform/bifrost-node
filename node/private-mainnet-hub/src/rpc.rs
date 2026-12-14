@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use bifrost_common_node::{
 	cli_opt::EthApi as EthApiCmd,
-	rpc::{DefaultEthConfig, FullDeps, GrandpaDeps, TracingConfig},
+	rpc::{logs_journal_config, DefaultEthConfig, FullDeps, GrandpaDeps, TracingConfig},
 };
 use bifrost_private_mainnet_hub_runtime::{opaque::Block, AccountId, Balance, Nonce};
 
@@ -59,7 +59,7 @@ where
 	C::Api: fp_rpc::ConvertTransactionRuntimeApi<Block>,
 	C::Api: fp_rpc_txpool::TxPoolRuntimeApi<Block>,
 	C::Api: AuraApi<Block, AuraId>,
-	P: TransactionPool<Block = Block, Hash = <Block as BlockT>::Hash> + 'static,
+	P: TransactionPool<Block = Block, Hash = <Block as BlockT>::Hash> + ?Sized + 'static,
 	SC: SelectChain<Block> + 'static,
 	CIDP: CreateInherentDataProviders<Block, ()> + Send + 'static,
 {
@@ -98,6 +98,7 @@ where
 		logs_request_timeout,
 		execute_gas_limit_multiplier,
 		state_override_max_storage_keys,
+		logs_journal_max_total_bytes,
 		forced_parent_hashes,
 		sync_service,
 		pending_create_inherent_data_providers,
@@ -126,6 +127,14 @@ where
 	)
 	.ok();
 
+	// reorg-aware log journal shared by `eth_getFilterChanges` and `eth_subscribe("logs")`
+	let logs_journal = Arc::new(fc_rpc::LogsJournal::with_config(
+		Arc::clone(&subscription_executor),
+		Arc::clone(&overrides),
+		pubsub_notification_sinks.clone(),
+		logs_journal_config(logs_journal_max_total_bytes),
+	));
+
 	io.merge(
 		EthFilter::new(
 			client.clone(),
@@ -137,6 +146,7 @@ where
 			logs_request_timeout,
 			max_block_range,
 			block_data_cache.clone(),
+			logs_journal.clone(),
 		)
 		.into_rpc(),
 	)
@@ -161,6 +171,7 @@ where
 			Arc::clone(&subscription_executor),
 			Arc::clone(&overrides),
 			pubsub_notification_sinks.clone(),
+			logs_journal,
 		)
 		.into_rpc(),
 	)
@@ -201,6 +212,9 @@ where
 			fee_history_limit,
 			execute_gas_limit_multiplier,
 			state_override_max_storage_keys,
+			// accept legacy transactions without an EIP-155 chain id (runtime
+			// `AllowUnprotectedTxs`)
+			true,
 			forced_parent_hashes,
 			pending_create_inherent_data_providers,
 			Some(Box::new(AuraConsensusDataProvider::new(client.clone()))),

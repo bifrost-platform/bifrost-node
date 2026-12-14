@@ -151,7 +151,7 @@ describeDevNode('pallet_btc_registration_pool - request_vault', (context) => {
     expect(registeredBitcoinPair.vault.pubKeys).empty;
   });
 
-  it('should fail to join registration pool due to duplicate refund address', async function () {
+  it('should successfully join registration pool with an already bonded refund address', async function () {
     const refund = 'bcrt1qurj4xpaw95jlr28lqhankfdqce7tatgkeqrk9q';
 
     await context.polkadotApi.tx.btcRegistrationPool.requestVault(refund).signAndSend(charleth, { nonce: charlethNonce++ });

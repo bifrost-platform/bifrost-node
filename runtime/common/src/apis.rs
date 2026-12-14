@@ -248,7 +248,7 @@ macro_rules! impl_common_runtime_apis {
 								authorization_list.clone().unwrap_or_default(),
 							);
 
-							let gas_limit = gas_limit.min(u64::MAX.into()).low_u64();
+							let gas_limit = bifrost_common_runtime::rpc_gas_limit::<Runtime>(gas_limit);
 
 							let (weight_limit, proof_size_base_cost) = pallet_ethereum::Pallet::<Runtime>::transaction_weight(&transaction_data);
 
@@ -267,6 +267,7 @@ macro_rules! impl_common_runtime_apis {
 								validate,
 								weight_limit,
 								proof_size_base_cost,
+								None,
 								<Runtime as pallet_evm::Config>::config(),
 							);
 						});
@@ -334,6 +335,8 @@ macro_rules! impl_common_runtime_apis {
 					estimate: bool,
 					access_list: Option<Vec<(H160, Vec<H256>)>>,
 					authorization_list: Option<AuthorizationList>,
+					// `fp_evm::StateOverride` (Geth-style per-account full storage replacement)
+					state_override: Option<Vec<(H160, Vec<(H256, H256)>)>>,
 				) -> Result<pallet_evm::CallInfo, sp_runtime::DispatchError> {
 					use pallet_evm::GasWeightMapping as _;
 
@@ -371,11 +374,7 @@ macro_rules! impl_common_runtime_apis {
 						estimated_transaction_len += authorization_list.encoded_size();
 					}
 
-					let gas_limit = if gas_limit > U256::from(u64::MAX) {
-						u64::MAX
-					} else {
-						gas_limit.low_u64()
-					};
+					let gas_limit = bifrost_common_runtime::rpc_gas_limit::<Runtime>(gas_limit);
 					let without_base_extrinsic_weight = true;
 
 					let (weight_limit, proof_size_base_cost) =
@@ -404,6 +403,7 @@ macro_rules! impl_common_runtime_apis {
 						true,
 						weight_limit,
 						proof_size_base_cost,
+						state_override,
 						config.as_ref().unwrap_or(<Runtime as pallet_evm::Config>::config()),
 					).map_err(|err| err.error.into())
 				}
@@ -452,11 +452,7 @@ macro_rules! impl_common_runtime_apis {
 						estimated_transaction_len += authorization_list.encoded_size();
 					}
 
-					let gas_limit = if gas_limit > U256::from(u64::MAX) {
-						u64::MAX
-					} else {
-						gas_limit.low_u64()
-					};
+					let gas_limit = bifrost_common_runtime::rpc_gas_limit::<Runtime>(gas_limit);
 					let without_base_extrinsic_weight = true;
 
 					let (weight_limit, proof_size_base_cost) =
@@ -570,8 +566,11 @@ macro_rules! impl_common_runtime_apis {
 				}
 			}
 			impl sp_session::SessionKeys<Block> for Runtime {
-				fn generate_session_keys(seed: Option<Vec<u8>>) -> Vec<u8> {
-					opaque::SessionKeys::generate(seed)
+				fn generate_session_keys(
+					owner: Vec<u8>,
+					seed: Option<Vec<u8>>,
+				) -> sp_session::OpaqueGeneratedSessionKeys {
+					opaque::SessionKeys::generate(&owner, seed).into()
 				}
 				fn decode_session_keys(
 					encoded: Vec<u8>,

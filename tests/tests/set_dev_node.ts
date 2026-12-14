@@ -17,6 +17,10 @@ import { sleep } from './utils';
 import type { BlockHash } from '@polkadot/types/interfaces/chain/types';
 const BINARY_PATH = '../target/release/bifrost-node';
 
+// Every node spawned for the running describe (a multi-node describe spawns two). Killed in its
+// `after`, also when `before` failed half-way, so no node outlives its describe.
+const spawnedNodes: ChildProcess[] = [];
+
 export interface IBlockCreation {
   parentHash?: BlockHash;
   finalize?: boolean;
@@ -55,6 +59,7 @@ export function describeDevNode(
   cb: (context: INodeContext) => void,
   multi: boolean = false,
   ethTransactionType: EthTransactionType = 'Legacy',
+  extraArgs: string[] = [],
 ) {
   describe(title, function () {
     // Set timeout to 5000 for all tests.
@@ -64,14 +69,11 @@ export function describeDevNode(
     // and to be filled once the node information is retrieved
     let context: IInternalNodeContext = { ethTransactionType } as IInternalNodeContext;
 
-    // The currently running node for this describe
-    let node: ChildProcess | null;
-
     // Making sure the node has started
     before('starting dev node', async function () {
       this.timeout(SPAWNING_TIME);
       const init = !DEBUG_MODE
-        ? multi ? await startMultiDevNode() : await startSingleDevNode()
+        ? multi ? await startMultiDevNode() : await startSingleDevNode(null, false, extraArgs)
         : {
           runningNode: null,
           p2pPort: 30333,
@@ -79,7 +81,6 @@ export function describeDevNode(
           wsPort: 9945,
         };
 
-      node = init.runningNode;
       context.rpcPort = init.rpcPort;
 
       // Context is given prior to this assignment, so doing
@@ -87,7 +88,6 @@ export function describeDevNode(
 
       context._polkadotApis = [];
       context._web3Providers = [];
-      node = init.runningNode;
 
       context.createWeb3 = async (protocol: 'ws' | 'http' = 'http') => {
         const provider =
@@ -134,12 +134,9 @@ export function describeDevNode(
 
     after(async function () {
       // await Promise.all(context._web3Providers.map((p) => p.disconnect()));
-      await Promise.all(context._polkadotApis.map((p) => p.disconnect()));
-
-      if (node) {
-        node.kill();
-        node = null;
-      }
+      await Promise.all((context._polkadotApis ?? []).map((p) => p.disconnect()));
+      // wait for the exits: multi-node describes reuse fixed RPC ports
+      await Promise.all(spawnedNodes.splice(0).map(killNode));
     });
 
     cb(context);
@@ -151,7 +148,11 @@ export async function startMultiDevNode() {
   return await startSingleDevNode(9933, true);
 }
 
-export async function startSingleDevNode(overrideRpcPort?: number | null, multi: boolean = false,) {
+export async function startSingleDevNode(
+  overrideRpcPort?: number | null,
+  multi: boolean = false,
+  extraArgs: string[] = [],
+) {
   if (multi) {
     await sleep(3000);
   } else {
@@ -169,7 +170,12 @@ export async function startSingleDevNode(overrideRpcPort?: number | null, multi:
     `--sealing`,
     `--port=${p2pPort}`,
     `--rpc-port=${rpcPort}`,
-    `--ethapi=debug,trace,txpool`
+    `--ethapi=debug,trace,txpool`,
+    // A tx submitted right after `createBlock()` must be validated at the new head and sealed in
+    // the next block. The default fork-aware pool validates at its latest view, which can still be
+    // the parent: the tx is then left out, or rejected as `AncientBirthBlock`.
+    `--pool-type=single-state`,
+    ...extraArgs,
   ];
   console.debug(`starting dev node: --port=${p2pPort} --rpc-port=${rpcPort} --ws-port=${wsPort}`);
 
@@ -185,6 +191,7 @@ export async function startSingleDevNode(overrideRpcPort?: number | null, multi:
   process.once('exit', onProcessExit);
   process.once('SIGINT', onProcessInterrupt);
   runningNode = spawn(cmd, args);
+  spawnedNodes.push(runningNode);
 
   runningNode.once('exit', () => {
     process.removeListener('exit', onProcessExit);
@@ -205,12 +212,22 @@ export async function startSingleDevNode(overrideRpcPort?: number | null, multi:
   });
 
   // Wait for node to be ready by checking if RPC port accepts connections
-  await waitForNodeReady(rpcPort, 15000);
+  await waitForNodeReady(rpcPort, 30000);
 
   return { p2pPort, rpcPort, wsPort, runningNode };
 }
 
-async function waitForNodeReady(port: number, timeoutMs: number = 15000): Promise<void> {
+function killNode(node: ChildProcess): Promise<void> {
+  if (node.exitCode !== null || node.signalCode !== null) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    node.once('exit', () => resolve());
+    node.kill();
+  });
+}
+
+async function waitForNodeReady(port: number, timeoutMs: number = 30000): Promise<void> {
   const startTime = Date.now();
   while (Date.now() - startTime < timeoutMs) {
     try {

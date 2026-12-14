@@ -17,7 +17,6 @@ pub use weights::WeightInfo;
 use pallet_tranche_system::{ProductId, VaultId};
 use parity_scale_codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
 use scale_info::TypeInfo;
-use sp_runtime::RuntimeDebug;
 
 /// Benchmark-only setup hook.
 ///
@@ -73,7 +72,7 @@ impl BenchmarkHelper for () {
 	Eq,
 	Ord,
 	PartialOrd,
-	RuntimeDebug,
+	Debug,
 	TypeInfo,
 	MaxEncodedLen,
 )]

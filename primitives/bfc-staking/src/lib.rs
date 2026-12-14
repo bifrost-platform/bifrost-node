@@ -6,7 +6,7 @@ use parity_scale_codec::{Decode, DecodeWithMemTracking, Encode};
 use scale_info::TypeInfo;
 
 use frame_support::pallet_prelude::MaxEncodedLen;
-use sp_runtime::{traits::Zero, Perbill, RuntimeDebug};
+use sp_runtime::{traits::Zero, Perbill};
 use sp_staking::SessionIndex;
 
 /// The type that indicates the index of a round
@@ -25,7 +25,7 @@ pub const MAX_AUTHORITIES: u32 = 1_000;
 	DecodeWithMemTracking,
 	Clone,
 	Copy,
-	RuntimeDebug,
+	Debug,
 	TypeInfo,
 	MaxEncodedLen,
 )]
@@ -45,7 +45,7 @@ impl Default for TierType {
 	}
 }
 
-#[derive(Clone, Encode, Decode, RuntimeDebug, TypeInfo)]
+#[derive(Clone, Encode, Decode, Debug, TypeInfo)]
 /// The detailed information of offences that a specific validator earned
 pub struct Offence<Balance> {
 	/// The round index this offence happened

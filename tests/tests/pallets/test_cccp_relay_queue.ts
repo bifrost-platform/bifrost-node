@@ -6,7 +6,7 @@ import { Keyring } from '@polkadot/api';
 import { TypeRegistry } from '@polkadot/types';
 import { u8aConcat } from '@polkadot/util';
 
-import { DEMO_ABI, DEMO_BYTE_CODE, DEMO_SOCKET_ABI } from '../../constants/demo_contract';
+import { DEMO_ABI, DEMO_BYTE_CODE } from '../../constants/demo_contract';
 import { TEST_CONTROLLERS, TEST_RELAYERS } from '../../constants/keys';
 import { getExtrinsicResult } from '../extrinsics';
 import { describeDevNode, INodeContext } from '../set_dev_node';
@@ -42,6 +42,42 @@ const OUTBOUND_SOCKET_MESSAGE = '0x000000000000000000000000000000000000000000000
 // Test source transaction IDs
 const TEST_SRC_TX_ID_1 = '0x1111111111111111111111111111111111111111111111111111111111111111';
 const TEST_SRC_TX_ID_2 = '0x2222222222222222222222222222222222222222222222222222222222222222';
+
+// Socket request status (`RequestInfo.field[0]`)
+const SOCKET_STATUS = { REQUESTED: 1, ACCEPTED: 5, COMMITTED: 7 };
+
+// Test stand-in for the Socket contract: `get_request` returns what `set_request` stored, zero otherwise.
+// Solidity 0.8.28 (evm shanghai, optimizer 200 runs):
+//   struct RequestID { bytes4 chain; uint64 round_id; uint128 sequence; }
+//   struct RequestInfo { uint8[32] field; bytes32 msg_hash; uint256 registered_time; }
+//   mapping(bytes32 => RequestInfo) private requests;
+//   function set_request(RequestID calldata rid, uint8 status, bytes32 msg_hash) external {
+//     RequestInfo storage info = requests[keccak256(abi.encode(rid))];
+//     info.field[0] = status; info.msg_hash = msg_hash; info.registered_time = block.timestamp;
+//   }
+//   function get_request(RequestID calldata rid) external view returns (RequestInfo memory) {
+//     return requests[keccak256(abi.encode(rid))];
+//   }
+const MOCK_SOCKET_BYTE_CODE = '0x6080604052348015600e575f5ffd5b506103398061001c5f395ff3fe608060405234801561000f575f5ffd5b5060043610610034575f3560e01c80631c37f5b3146100385780638dac22041461004d575b5f5ffd5b61004b610046366004610206565b610076565b005b61006061005b366004610248565b6100fc565b60405161006d9190610269565b60405180910390f35b5f5f5f8560405160200161008a91906102b4565b6040516020818303038152906040528051906020012081526020019081526020015f20905082815f015f602081106100c4576100c4610325565b602091828204019190066101000a81548160ff021916908360ff16021790555081816001018190555042816002018190555050505050565b6101046101ac565b5f5f8360405160200161011791906102b4565b60408051808303601f1901815291815281516020928301208352828201939093529082015f9081208351610460810194859052939092849260608401928592918390855b825461010083900a900460ff1681526020600192830181810494850194909303909202910180841161015b575050509284525050506001820154602082015260029091015460409091015292915050565b60405180606001604052806101bf6101d1565b81526020015f81526020015f81525090565b6040518061040001604052806020906020820280368337509192915050565b5f60608284031215610200575f5ffd5b50919050565b5f5f5f60a08486031215610218575f5ffd5b61022285856101f0565b9250606084013560ff81168114610237575f5ffd5b929592945050506080919091013590565b5f60608284031215610258575f5ffd5b61026283836101f0565b9392505050565b8151610440820190825f5b602081101561029657825160ff16825260209283019290910190600101610274565b50505060208301516104008301526040909201516104209091015290565b6060810182356001600160e01b031981168082146102d0575f5ffd5b835250602083013567ffffffffffffffff81168082146102ee575f5ffd5b60208401525060408301356fffffffffffffffffffffffffffffffff8116808214610317575f5ffd5b806040850152505092915050565b634e487b7160e01b5f52603260045260245ffd';
+const MOCK_SOCKET_ABI = [{
+  type: 'function',
+  name: 'set_request',
+  stateMutability: 'nonpayable',
+  inputs: [
+    {
+      name: 'rid',
+      type: 'tuple',
+      components: [
+        { name: 'chain', type: 'bytes4' },
+        { name: 'round_id', type: 'uint64' },
+        { name: 'sequence', type: 'uint128' },
+      ],
+    },
+    { name: 'status', type: 'uint8' },
+    { name: 'msg_hash', type: 'bytes32' },
+  ],
+  outputs: [],
+}];
 
 // ============================================================
 // Helper Functions
@@ -155,6 +191,13 @@ function signFinalizePoll(msg: string, privateKey: string): string {
 }
 
 /**
+ * `AssetIndexInfo`s (not hookable) for the given asset index hashes.
+ */
+function assetIndexes(hashes: string[]) {
+  return hashes.map((hash) => ({ hash, isHookable: false }));
+}
+
+/**
  * Add an asset via sudo call.
  */
 async function addAssetViaSudo(
@@ -165,9 +208,38 @@ async function addAssetViaSudo(
   indexes: string[],
 ) {
   await context.polkadotApi.tx.sudo.sudo(
-    context.polkadotApi.tx.cccpRelayQueue.addAsset(assetId, maxCap, indexes)
+    context.polkadotApi.tx.cccpRelayQueue.addAsset(assetId, maxCap, assetIndexes(indexes))
   ).signAndSend(sudo);
   await context.createBlock();
+}
+
+/**
+ * Deploy a MockSocket and set it as the pallet's Socket contract.
+ */
+async function deployMockSocket(context: INodeContext, sudo: any): Promise<any> {
+  const deployTx = (new context.web3.eth.Contract(MOCK_SOCKET_ABI) as any).deploy({ data: MOCK_SOCKET_BYTE_CODE });
+  const receipt = await sendTx(context, deployTx, null);
+  const address = receipt?.contractAddress ?? '';
+  expect(address).is.ok;
+
+  await context.polkadotApi.tx.sudo.sudo(
+    context.polkadotApi.tx.cccpRelayQueue.setSocket(address)
+  ).signAndSend(sudo);
+  await context.createBlock();
+  return new context.web3.eth.Contract(MOCK_SOCKET_ABI, address);
+}
+
+/**
+ * Make the Socket report the request of `socketMessage` with `status` and the request's
+ * on-chain msg hash, keccak256(abi.encode((ins_code, params))).
+ */
+async function setSocketRequest(context: INodeContext, socket: any, socketMessage: string, status: number) {
+  const abi = ethers.AbiCoder.defaultAbiCoder();
+  const insCode = 'tuple(bytes4,bytes16)';
+  const params = 'tuple(bytes32,bytes32,address,address,uint256,bytes)';
+  const [[rid, , ins, task]] = abi.decode([`tuple(tuple(bytes4,uint64,uint128),uint8,${insCode},${params})`], socketMessage);
+  const msgHash = ethers.keccak256(abi.encode([`tuple(${insCode},${params})`], [[ins, task]]));
+  await sendTx(context, socket.methods.set_request([rid[0], rid[1], rid[2]], status, msgHash), socket.options.address);
 }
 
 // ============================================================
@@ -207,7 +279,7 @@ describeDevNode('pallet_cccp_relay_queue - set_socket', (context) => {
     await context.createBlock();
 
     const extrinsicResult = await getExtrinsicResult(context, 'sudo', 'sudo');
-    expect(extrinsicResult).is.not.null;
+    expect(extrinsicResult).eq('NoWritingSameValue');
   });
 
   it('should successfully update socket to a new address', async function () {
@@ -244,40 +316,41 @@ describeDevNode('pallet_cccp_relay_queue - add_asset', (context) => {
     await context.createBlock();
 
     const extrinsicResult = await getExtrinsicResult(context, 'sudo', 'sudo');
-    expect(extrinsicResult).is.not.null;
+    expect(extrinsicResult).eq('EmptyAssetIndexes');
   });
 
-  it('should fail to add asset - zero max cap', async function () {
-    await context.polkadotApi.tx.sudo.sudo(
-      context.polkadotApi.tx.cccpRelayQueue.addAsset(BFC_ASSET_ID, '0', [BFC_ASSET_INDEX_1])
-    ).signAndSend(sudo);
-    await context.createBlock();
+  it('should successfully add asset with zero max cap', async function () {
+    // allowed: every transfer of the asset then takes the Standard path
+    const zeroCapAsset = '0x0000000000000000000000000000000000000002';
+    const zeroCapIndex = '0x0000000000000000000000000000000000000000000000000000000000000002';
+    await addAssetViaSudo(context, sudo, zeroCapAsset, '0', [zeroCapIndex]);
+    expect(await getExtrinsicResult(context, 'sudo', 'sudo')).is.null;
 
-    const extrinsicResult = await getExtrinsicResult(context, 'sudo', 'sudo');
-    expect(extrinsicResult).is.not.null;
+    const rawAssetCap: any = await context.polkadotApi.query.cccpRelayQueue.assetCaps(zeroCapAsset);
+    expect(BigInt(rawAssetCap.toJSON().maxOnFlightCap)).eq(BigInt(0));
   });
 
   it('should fail to add asset - cap too large', async function () {
     await context.polkadotApi.tx.sudo.sudo(
-      context.polkadotApi.tx.cccpRelayQueue.addAsset(BFC_ASSET_ID, CAP_TOO_LARGE, [BFC_ASSET_INDEX_1])
+      context.polkadotApi.tx.cccpRelayQueue.addAsset(BFC_ASSET_ID, CAP_TOO_LARGE, assetIndexes([BFC_ASSET_INDEX_1]))
     ).signAndSend(sudo);
     await context.createBlock();
 
     const extrinsicResult = await getExtrinsicResult(context, 'sudo', 'sudo');
-    expect(extrinsicResult).is.not.null;
+    expect(extrinsicResult).eq('CapTooLarge');
   });
 
   it('should fail to add asset - duplicate asset indexes', async function () {
     await context.polkadotApi.tx.sudo.sudo(
       context.polkadotApi.tx.cccpRelayQueue.addAsset(
         BFC_ASSET_ID, BFC_MAX_CAP,
-        [BFC_ASSET_INDEX_1, BFC_ASSET_INDEX_1] // duplicate
+        assetIndexes([BFC_ASSET_INDEX_1, BFC_ASSET_INDEX_1]) // duplicate
       )
     ).signAndSend(sudo);
     await context.createBlock();
 
     const extrinsicResult = await getExtrinsicResult(context, 'sudo', 'sudo');
-    expect(extrinsicResult).is.not.null;
+    expect(extrinsicResult).eq('DuplicateAssetIndex');
   });
 
   it('should successfully add BFC asset', async function () {
@@ -311,13 +384,13 @@ describeDevNode('pallet_cccp_relay_queue - add_asset', (context) => {
     await context.polkadotApi.tx.sudo.sudo(
       context.polkadotApi.tx.cccpRelayQueue.addAsset(
         BFC_ASSET_ID, BFC_MAX_CAP,
-        ['0x0000000000000000000000000000000000000000000000000000000000000099'] // new index
+        assetIndexes(['0x0000000000000000000000000000000000000000000000000000000000000099']) // new index
       )
     ).signAndSend(sudo);
     await context.createBlock();
 
     const extrinsicResult = await getExtrinsicResult(context, 'sudo', 'sudo');
-    expect(extrinsicResult).is.not.null;
+    expect(extrinsicResult).eq('AssetAlreadyExists');
   });
 
   it('should fail to add asset - asset index already exists', async function () {
@@ -325,13 +398,13 @@ describeDevNode('pallet_cccp_relay_queue - add_asset', (context) => {
     await context.polkadotApi.tx.sudo.sudo(
       context.polkadotApi.tx.cccpRelayQueue.addAsset(
         testErc20Address, ERC20_MAX_CAP,
-        [BFC_ASSET_INDEX_1] // already registered to BFC
+        assetIndexes([BFC_ASSET_INDEX_1]) // already registered to BFC
       )
     ).signAndSend(sudo);
     await context.createBlock();
 
     const extrinsicResult = await getExtrinsicResult(context, 'sudo', 'sudo');
-    expect(extrinsicResult).is.not.null;
+    expect(extrinsicResult).eq('AssetIndexAlreadyExists');
   });
 
   it('should successfully add ERC20 asset', async function () {
@@ -359,12 +432,12 @@ describeDevNode('pallet_cccp_relay_queue - add_asset', (context) => {
     const randomAssetId = '0x0000000000000000000000000000000000099999';
 
     await context.polkadotApi.tx.sudo.sudo(
-      context.polkadotApi.tx.cccpRelayQueue.addAsset(randomAssetId, ERC20_MAX_CAP, tooManyIndexes)
+      context.polkadotApi.tx.cccpRelayQueue.addAsset(randomAssetId, ERC20_MAX_CAP, assetIndexes(tooManyIndexes))
     ).signAndSend(sudo);
     await context.createBlock();
 
     const extrinsicResult = await getExtrinsicResult(context, 'sudo', 'sudo');
-    expect(extrinsicResult).is.not.null;
+    expect(extrinsicResult).eq('TooManyAssetIndexes');
   });
 });
 
@@ -393,7 +466,7 @@ describeDevNode('pallet_cccp_relay_queue - remove_asset', (context) => {
     await context.createBlock();
 
     const extrinsicResult = await getExtrinsicResult(context, 'sudo', 'sudo');
-    expect(extrinsicResult).is.not.null;
+    expect(extrinsicResult).eq('AssetDNE');
   });
 
   it('should successfully remove ERC20 asset', async function () {
@@ -434,29 +507,29 @@ describeDevNode('pallet_cccp_relay_queue - update_asset', (context) => {
 
   it('should fail to update asset - empty submission (no fields provided)', async function () {
     await context.polkadotApi.tx.sudo.sudo(
-      context.polkadotApi.tx.cccpRelayQueue.updateAsset(BFC_ASSET_ID, null, null, null)
+      context.polkadotApi.tx.cccpRelayQueue.updateAsset(BFC_ASSET_ID, null, null, null, null)
     ).signAndSend(sudo);
     await context.createBlock();
 
     const extrinsicResult = await getExtrinsicResult(context, 'sudo', 'sudo');
-    expect(extrinsicResult).is.not.null;
+    expect(extrinsicResult).eq('EmptySubmission');
   });
 
   it('should fail to update asset - asset does not exist', async function () {
     const nonExistent = '0x0000000000000000000000000000000000000001';
     await context.polkadotApi.tx.sudo.sudo(
-      context.polkadotApi.tx.cccpRelayQueue.updateAsset(nonExistent, BFC_MAX_CAP, null, null)
+      context.polkadotApi.tx.cccpRelayQueue.updateAsset(nonExistent, BFC_MAX_CAP, null, null, null)
     ).signAndSend(sudo);
     await context.createBlock();
 
     const extrinsicResult = await getExtrinsicResult(context, 'sudo', 'sudo');
-    expect(extrinsicResult).is.not.null;
+    expect(extrinsicResult).eq('AssetDNE');
   });
 
   it('should successfully update max on-flight cap', async function () {
     const newCap = '2000000000000000000000000'; // 2M * 10^18
     await context.polkadotApi.tx.sudo.sudo(
-      context.polkadotApi.tx.cccpRelayQueue.updateAsset(BFC_ASSET_ID, newCap, null, null)
+      context.polkadotApi.tx.cccpRelayQueue.updateAsset(BFC_ASSET_ID, newCap, null, null, null)
     ).signAndSend(sudo);
     await context.createBlock();
 
@@ -468,39 +541,40 @@ describeDevNode('pallet_cccp_relay_queue - update_asset', (context) => {
   it('should fail to update asset - same value max cap', async function () {
     const sameCap = '2000000000000000000000000';
     await context.polkadotApi.tx.sudo.sudo(
-      context.polkadotApi.tx.cccpRelayQueue.updateAsset(BFC_ASSET_ID, sameCap, null, null)
+      context.polkadotApi.tx.cccpRelayQueue.updateAsset(BFC_ASSET_ID, sameCap, null, null, null)
     ).signAndSend(sudo);
     await context.createBlock();
 
     const extrinsicResult = await getExtrinsicResult(context, 'sudo', 'sudo');
-    expect(extrinsicResult).is.not.null;
+    expect(extrinsicResult).eq('NoWritingSameValue');
   });
 
   it('should fail to update asset - max cap zero', async function () {
     await context.polkadotApi.tx.sudo.sudo(
-      context.polkadotApi.tx.cccpRelayQueue.updateAsset(BFC_ASSET_ID, '0', null, null)
+      context.polkadotApi.tx.cccpRelayQueue.updateAsset(BFC_ASSET_ID, '0', null, null, null)
     ).signAndSend(sudo);
     await context.createBlock();
 
     const extrinsicResult = await getExtrinsicResult(context, 'sudo', 'sudo');
-    expect(extrinsicResult).is.not.null;
+    expect(extrinsicResult).eq('InvalidMaxCap');
   });
 
   it('should fail to update asset - cap too large', async function () {
     await context.polkadotApi.tx.sudo.sudo(
-      context.polkadotApi.tx.cccpRelayQueue.updateAsset(BFC_ASSET_ID, CAP_TOO_LARGE, null, null)
+      context.polkadotApi.tx.cccpRelayQueue.updateAsset(BFC_ASSET_ID, CAP_TOO_LARGE, null, null, null)
     ).signAndSend(sudo);
     await context.createBlock();
 
     const extrinsicResult = await getExtrinsicResult(context, 'sudo', 'sudo');
-    expect(extrinsicResult).is.not.null;
+    expect(extrinsicResult).eq('CapTooLarge');
   });
 
   it('should successfully add new asset indexes', async function () {
     await context.polkadotApi.tx.sudo.sudo(
       context.polkadotApi.tx.cccpRelayQueue.updateAsset(
         BFC_ASSET_ID, null,
-        [NEW_ASSET_INDEX, NEW_ASSET_INDEX_2], // add
+        assetIndexes([NEW_ASSET_INDEX, NEW_ASSET_INDEX_2]), // add
+        null, // update
         null // remove
       )
     ).signAndSend(sudo);
@@ -516,20 +590,22 @@ describeDevNode('pallet_cccp_relay_queue - update_asset', (context) => {
     await context.polkadotApi.tx.sudo.sudo(
       context.polkadotApi.tx.cccpRelayQueue.updateAsset(
         BFC_ASSET_ID, null,
-        [NEW_ASSET_INDEX], // already added above
+        assetIndexes([NEW_ASSET_INDEX]), // already added above
+        null,
         null
       )
     ).signAndSend(sudo);
     await context.createBlock();
 
     const extrinsicResult = await getExtrinsicResult(context, 'sudo', 'sudo');
-    expect(extrinsicResult).is.not.null;
+    expect(extrinsicResult).eq('AssetIndexAlreadyExists');
   });
 
   it('should successfully remove asset indexes', async function () {
     await context.polkadotApi.tx.sudo.sudo(
       context.polkadotApi.tx.cccpRelayQueue.updateAsset(
         BFC_ASSET_ID, null,
+        null,
         null,
         [NEW_ASSET_INDEX, NEW_ASSET_INDEX_2] // remove
       )
@@ -543,19 +619,35 @@ describeDevNode('pallet_cccp_relay_queue - update_asset', (context) => {
     expect(rawIndex2.toJSON()).is.null;
   });
 
+  it('should successfully update the hook state of an asset index', async function () {
+    await context.polkadotApi.tx.sudo.sudo(
+      context.polkadotApi.tx.cccpRelayQueue.updateAsset(
+        BFC_ASSET_ID, null,
+        null,
+        [{ hash: BFC_ASSET_INDEX_1, isHookable: true }], // update
+        null
+      )
+    ).signAndSend(sudo);
+    await context.createBlock();
+
+    const rawHookState: any = await context.polkadotApi.query.cccpRelayQueue.assetIndexesHookState(BFC_ASSET_INDEX_1);
+    expect(rawHookState.toJSON()).eq(true);
+  });
+
   it('should fail to update asset - conflicting add/remove operations', async function () {
     const conflictIndex = '0x00000000000000000000000000000000000000000000000000000000cccccccc';
     await context.polkadotApi.tx.sudo.sudo(
       context.polkadotApi.tx.cccpRelayQueue.updateAsset(
         BFC_ASSET_ID, null,
-        [conflictIndex], // add
+        assetIndexes([conflictIndex]), // add
+        null,
         [conflictIndex]  // remove same index
       )
     ).signAndSend(sudo);
     await context.createBlock();
 
     const extrinsicResult = await getExtrinsicResult(context, 'sudo', 'sudo');
-    expect(extrinsicResult).is.not.null;
+    expect(extrinsicResult).eq('ConflictingAssetIndexOperation');
   });
 
   it('should fail to update asset - duplicate within add indexes', async function () {
@@ -563,14 +655,15 @@ describeDevNode('pallet_cccp_relay_queue - update_asset', (context) => {
     await context.polkadotApi.tx.sudo.sudo(
       context.polkadotApi.tx.cccpRelayQueue.updateAsset(
         BFC_ASSET_ID, null,
-        [dupIndex, dupIndex], // duplicate
+        assetIndexes([dupIndex, dupIndex]), // duplicate
+        null,
         null
       )
     ).signAndSend(sudo);
     await context.createBlock();
 
     const extrinsicResult = await getExtrinsicResult(context, 'sudo', 'sudo');
-    expect(extrinsicResult).is.not.null;
+    expect(extrinsicResult).eq('DuplicateAssetIndex');
   });
 });
 
@@ -592,7 +685,7 @@ describeDevNode('pallet_cccp_relay_queue - on_flight_poll', (context) => {
   const inboundMsgHash = computeMsgHash(INBOUND_SOCKET_MESSAGE);
   const outboundMsgHash = computeMsgHash(OUTBOUND_SOCKET_MESSAGE);
 
-  before('setup: deploy ERC20 and register assets', async function () {
+  before('setup: deploy ERC20 and Socket, register assets', async function () {
     // Fetch authorities
     const validators = await context.polkadotApi.query.session.validators();
     const authorities = validators.toJSON() as string[];
@@ -632,6 +725,10 @@ describeDevNode('pallet_cccp_relay_queue - on_flight_poll', (context) => {
       context, sudo, testErc20Address, ERC20_MAX_CAP,
       [ERC20_ASSET_INDEX_1, ERC20_ASSET_INDEX_2]
     );
+
+    // Inbound requests are unknown to the Socket (zero status); the outbound one is REQUESTED
+    const socket = await deployMockSocket(context, sudo);
+    await setSocketRequest(context, socket, OUTBOUND_SOCKET_MESSAGE, SOCKET_STATUS.REQUESTED);
   });
 
   it('should fail on_flight_poll - invalid authority (non-relayer)', async function () {
@@ -708,7 +805,7 @@ describeDevNode('pallet_cccp_relay_queue - on_flight_poll', (context) => {
     expect(onFlight.srcTxId.toLowerCase()).eq(TEST_SRC_TX_ID_1.toLowerCase());
   });
 
-  it('should fail on_flight_poll - already voted (same authority)', async function () {
+  it('should fail on_flight_poll - same vote re-submitted (same authority)', async function () {
     const msgHash = inboundMsgHash;
     const sig = signOnFlightPoll(
       INBOUND_SOCKET_MESSAGE, msgHash, TEST_SRC_TX_ID_1, activeRelayer1.private
@@ -721,15 +818,15 @@ describeDevNode('pallet_cccp_relay_queue - on_flight_poll', (context) => {
       srcTxId: TEST_SRC_TX_ID_1,
     };
 
-    // Re-submitting the same vote with identical parameters produces identical signature
-    // Transaction pool rejects duplicate unsigned transactions before they reach pallet logic
-    let errorMsg = '';
-    await context.polkadotApi.tx.cccpRelayQueue.onFlightPoll(submission, sig).send().catch((err: Error) => {
-      errorMsg = err.message;
-    });
+    // validate_unsigned only checks the signature: the pallet rejects the identical vote
+    await context.polkadotApi.tx.cccpRelayQueue.onFlightPoll(submission, sig).send();
+    await context.createBlock();
 
-    // Expect transaction pool rejection (error 1013: Transaction Already Imported)
-    expect(errorMsg).contains('1013');
+    const extrinsicResult = await getExtrinsicResult(context, 'cccpRelayQueue', 'onFlightPoll');
+    expect(extrinsicResult).eq('TransferAlreadyOnFlight');
+
+    const rawOnFlight: any = await context.polkadotApi.query.cccpRelayQueue.onFlightTransfers(msgHash);
+    expect(rawOnFlight.toJSON().onFlightVoters.length).eq(1);
   });
 
   it('should fail on_flight_poll - transfer already on flight', async function () {
@@ -819,8 +916,6 @@ describeDevNode('pallet_cccp_relay_queue - on_flight_poll', (context) => {
 // Test Suite 7: finalize_poll
 // ============================================================
 
-const VALID_DEMO_SOCKET_BYTE_CODE = '6080604052348015600e575f5ffd5b506106728061001c5f395ff3fe608060405234801561000f575f5ffd5b5060043610610029575f3560e01c80638dac22041461002d575b5f5ffd5b6100476004803603810190610042919061034e565b61005d565b604051610054919061049d565b60405180910390f35b6100656102e0565b62aa36a760e01b825f01602081019061007e919061050c565b7bffffffffffffffffffffffffffffffffffffffffffffffffffffffff19161480156100c757506158348260200160208101906100bb9190610574565b67ffffffffffffffff16145b80156100f75750600f8260400160208101906100e391906105e4565b6fffffffffffffffffffffffffffffffff16145b15610170576101046102e0565b6005815f01515f6020811061011c5761011b61060f565b5b602002019060ff16908160ff16815250507f08637ad6dc50350a1f576e333f67b778a7ac42ad8bec51cf2e89cefab3576b485f1b816020018181525050636979bc00816040018181525050809150506102db565b61bfc060e01b825f016020810190610188919061050c565b7bffffffffffffffffffffffffffffffffffffffffffffffffffffffff19161480156101d157506158358260200160208101906101c59190610574565b67ffffffffffffffff16145b8015610201575060cd8260400160208101906101ed91906105e4565b6fffffffffffffffffffffffffffffffff16145b156102ce5761020e6102e0565b6007815f01515f602081106102265761022561060f565b5b602002019060ff16908160ff16815250506002815f01516001602081106102505761024f61060f565b5b602002019060ff16908160ff16815250506002815f015160036020811061027a5761027961060f565b5b602002019060ff16908160ff16815250507fe93f9a200a83bfe0f927464d6527d05c4321b1e0730f5d546a9e512de034f2025f1b81602001818152505063697ae7d3816040018181525050809150506102db565b6102d66102e0565b809150505b919050565b60405180606001604052806102f3610305565b81526020015f81526020015f81525090565b604051806104000160405280602090602082028036833780820191505090505090565b5f5ffd5b5f5ffd5b5f606082840312156103455761034461032c565b5b81905092915050565b5f6060828403121561036357610362610328565b5b5f61037084828501610330565b91505092915050565b5f60209050919050565b5f81905092915050565b5f819050919050565b5f60ff82169050919050565b6103ab81610396565b82525050565b5f6103bc83836103a2565b60208301905092915050565b5f602082019050919050565b6103dd81610379565b6103e78184610383565b92506103f28261038d565b805f5b8381101561042257815161040987826103b1565b9650610414836103c8565b9250506001810190506103f5565b505050505050565b5f819050919050565b61043c8161042a565b82525050565b5f819050919050565b61045481610442565b82525050565b61044082015f82015161046f5f8501826103d4565b506020820151610483610400850182610433565b50604082015161049761042085018261044b565b50505050565b5f610440820190506104b15f83018461045a565b92915050565b5f7fffffffff0000000000000000000000000000000000000000000000000000000082169050919050565b6104eb816104b7565b81146104f5575f5ffd5b50565b5f81359050610506816104e2565b92915050565b5f6020828403121561052157610520610328565b5b5f61052e848285016104f8565b91505092915050565b5f67ffffffffffffffff82169050919050565b61055381610537565b811461055d575f5ffd5b50565b5f8135905061056e8161054a565b92915050565b5f6020828403121561058957610588610328565b5b5f61059684828501610560565b91505092915050565b5f6fffffffffffffffffffffffffffffffff82169050919050565b6105c38161059f565b81146105cd575f5ffd5b50565b5f813590506105de816105ba565b92915050565b5f602082840312156105f9576105f8610328565b5b5f610606848285016105d0565b91505092915050565b7f4e487b71000000000000000000000000000000000000000000000000000000005f52603260045260245ffdfea264697066735822122078d07a285a72752011239daa4203515a710d26b4ec66248dcaa663ed94e37d9d64736f6c634300081f0033';
-
 // Socket messages with COMMITTED status (status = 7)
 const INBOUND_COMMITTED_MESSAGE = '0x000000000000000000000000000000000000000000000000000000000000002000aa36a7000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005834000000000000000000000000000000000000000000000000000000000000000f00000000000000000000000000000000000000000000000000000000000000070000bfc000000000000000000000000000000000000000000000000000000000030101020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000e0000000040000000100aa36a7ffffffffffffffffffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000fa2789d80e1f3954aada2d6da1785a9cf6bbae8b000000000000000000000000d52e34b9e819a5b980357d168254ce6ff47c397b0000000000000000000000000000000000000000000000000023867e056e780000000000000000000000000000000000000000000000000000000000000000c000000000000000000000000000000000000000000000000000000000000000e000000000000000000000000055b57a7a0f41d668c584b2246d373b639084eaed000000000000000000000000c96971f6f5a1d20efcd465b1163812a955b414a3000000000000000000000000fa2789d80e1f3954aada2d6da1785a9cf6bbae8b00000000000000000000000000000000000000000000000000038d7ea4c6800000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000000548656c6c6f000000000000000000000000000000000000000000000000000000';
 
@@ -836,7 +931,7 @@ describeDevNode('pallet_cccp_relay_queue - finalize_poll', (context) => {
   let activeRelayer1: any;
   let activeRelayer1Key: any;
   let testErc20Address: string;
-  let socketContractAddress: string;
+  let socket: any;
 
   const inboundMsgHash = computeMsgHash(INBOUND_SOCKET_MESSAGE);
   const outboundMsgHash = computeMsgHash(OUTBOUND_SOCKET_MESSAGE);
@@ -857,20 +952,9 @@ describeDevNode('pallet_cccp_relay_queue - finalize_poll', (context) => {
     // Deploy test ERC20 contract
     testErc20Address = await deployTestContract(context);
 
-    // Deploy Socket contract with valid request info
-    const deployTx = ((new context.web3.eth.Contract(DEMO_SOCKET_ABI) as any).deploy({
-      data: VALID_DEMO_SOCKET_BYTE_CODE,
-    }));
-    const receipt = await sendTx(context, deployTx, null);
-    expect(receipt).is.ok;
-    expect(receipt?.contractAddress).is.ok;
-    socketContractAddress = receipt?.contractAddress ?? '';
-
-    // Set Socket contract address
-    await context.polkadotApi.tx.sudo.sudo(
-      context.polkadotApi.tx.cccpRelayQueue.setSocket(socketContractAddress)
-    ).signAndSend(sudo);
-    await context.createBlock();
+    // Inbound requests are unknown to the Socket (zero status); the outbound one is REQUESTED
+    socket = await deployMockSocket(context, sudo);
+    await setSocketRequest(context, socket, OUTBOUND_SOCKET_MESSAGE, SOCKET_STATUS.REQUESTED);
 
     // Register BFC asset
     await addAssetViaSudo(
@@ -909,6 +993,11 @@ describeDevNode('pallet_cccp_relay_queue - finalize_poll', (context) => {
     };
     await context.polkadotApi.tx.cccpRelayQueue.onFlightPoll(outboundSubmission, outboundSig).send();
     await context.createBlock();
+
+    for (const msgHash of [inboundMsgHash, outboundMsgHash]) {
+      const rawOnFlight: any = await context.polkadotApi.query.cccpRelayQueue.onFlightTransfers(msgHash);
+      expect(rawOnFlight.toJSON()).is.ok;
+    }
   });
 
   it('should fail finalize_poll - transfer not on flight', async function () {
@@ -926,6 +1015,8 @@ describeDevNode('pallet_cccp_relay_queue - finalize_poll', (context) => {
   });
 
   it('should successfully finalize outbound transfer on first vote (single validator)', async function () {
+    await setSocketRequest(context, socket, OUTBOUND_COMMITTED_MESSAGE, SOCKET_STATUS.COMMITTED);
+
     const sig = signFinalizePoll(OUTBOUND_COMMITTED_MESSAGE, activeRelayer1.private);
     const submission = {
       authorityId: activeRelayer1Key.address,
@@ -953,28 +1044,36 @@ describeDevNode('pallet_cccp_relay_queue - finalize_poll', (context) => {
       msg: OUTBOUND_COMMITTED_MESSAGE,
     };
 
-    // Try to submit same finalization again
-    let errorMsg = '';
-    await context.polkadotApi.tx.cccpRelayQueue.finalizePoll(submission, sig).send().catch((err: Error) => {
-      errorMsg = err.message;
-    });
+    // validate_unsigned only checks the signature: the pallet rejects the identical finalization
+    await context.polkadotApi.tx.cccpRelayQueue.finalizePoll(submission, sig).send();
+    await context.createBlock();
 
-    // Expect transaction pool rejection (duplicate transaction with identical signature)
-    expect(errorMsg).contains('1013');
+    const extrinsicResult = await getExtrinsicResult(context, 'cccpRelayQueue', 'finalizePoll');
+    expect(extrinsicResult).eq('TransferAlreadyFinalized');
+  });
+
+  it('should successfully finalize inbound transfer on first vote (single validator)', async function () {
+    await setSocketRequest(context, socket, INBOUND_COMMITTED_MESSAGE, SOCKET_STATUS.ACCEPTED);
+
+    const sig = signFinalizePoll(INBOUND_COMMITTED_MESSAGE, activeRelayer1.private);
+    await context.polkadotApi.tx.cccpRelayQueue.finalizePoll({
+      authorityId: activeRelayer1Key.address,
+      msg: INBOUND_COMMITTED_MESSAGE,
+    }, sig).send();
+    await context.createBlock();
+
+    // With single validator, majority=1, so the first finalization vote finalizes
+    const rawFinalized: any = await context.polkadotApi.query.cccpRelayQueue.finalizedTransfers(inboundMsgHash);
+    const finalized = rawFinalized.toJSON();
+    expect(finalized).is.ok;
+    expect(finalized.srcTxId.toLowerCase()).eq(TEST_SRC_TX_ID_1.toLowerCase());
+    expect(finalized.finalizationVoters.length).eq(1);
+
+    const rawOnFlightAfter: any = await context.polkadotApi.query.cccpRelayQueue.onFlightTransfers(inboundMsgHash);
+    expect(rawOnFlightAfter.toJSON()).is.null;
   });
 
   it('should fail finalize_poll - invalid authority (non-relayer)', async function () {
-    // Create new on-flight transfer
-    const newSrcTxId = '0x3333333333333333333333333333333333333333333333333333333333333333';
-    const sig1 = signOnFlightPoll(INBOUND_SOCKET_MESSAGE, inboundMsgHash, newSrcTxId, activeRelayer1.private);
-    await context.polkadotApi.tx.cccpRelayQueue.onFlightPoll({
-      authorityId: activeRelayer1Key.address,
-      msg: INBOUND_SOCKET_MESSAGE,
-      msgHash: inboundMsgHash,
-      srcTxId: newSrcTxId,
-    }, sig1).send();
-    await context.createBlock();
-
     // Try to finalize with non-relayer
     const nonRelayer = keyring.addFromUri(TEST_CONTROLLERS[1].private);
     const sig2 = signFinalizePoll(INBOUND_COMMITTED_MESSAGE, TEST_CONTROLLERS[1].private);
@@ -991,17 +1090,6 @@ describeDevNode('pallet_cccp_relay_queue - finalize_poll', (context) => {
   });
 
   it('should fail finalize_poll - invalid signature', async function () {
-    // Create new on-flight transfer
-    const newSrcTxId = '0x4444444444444444444444444444444444444444444444444444444444444444';
-    const sig1 = signOnFlightPoll(OUTBOUND_SOCKET_MESSAGE, outboundMsgHash, newSrcTxId, activeRelayer1.private);
-    await context.polkadotApi.tx.cccpRelayQueue.onFlightPoll({
-      authorityId: activeRelayer1Key.address,
-      msg: OUTBOUND_SOCKET_MESSAGE,
-      msgHash: outboundMsgHash,
-      srcTxId: newSrcTxId,
-    }, sig1).send();
-    await context.createBlock();
-
     // Sign with wrong key but claim to be activeRelayer1
     const wrongSig = signFinalizePoll(OUTBOUND_COMMITTED_MESSAGE, TEST_CONTROLLERS[1].private);
 
@@ -1040,6 +1128,7 @@ describeDevNode('pallet_cccp_relay_queue - standard_on_flights', (context) => {
   let activeRelayer1: any;
   let activeRelayer1Key: any;
   let testAssetAddress: string;
+  let socket: any;
 
   const standardMsgHash = computeMsgHash(STANDARD_OUTBOUND_MESSAGE);
 
@@ -1067,6 +1156,9 @@ describeDevNode('pallet_cccp_relay_queue - standard_on_flights', (context) => {
       context, sudo, testAssetAddress, lowCap,
       [STANDARD_ASSET_INDEX]
     );
+
+    socket = await deployMockSocket(context, sudo);
+    await setSocketRequest(context, socket, STANDARD_OUTBOUND_MESSAGE, SOCKET_STATUS.REQUESTED);
   });
 
   it('should successfully approve standard transfer on first vote (single validator)', async function () {
@@ -1133,6 +1225,7 @@ describeDevNode('pallet_cccp_relay_queue - standard_on_flights', (context) => {
       '00000000000000000000000000000000000000000000000000000000000000' + newNonce.substring(2)
     );
     const modifiedMsgHash = computeMsgHash(modifiedMessage);
+    await setSocketRequest(context, socket, modifiedMessage, SOCKET_STATUS.REQUESTED);
 
     const sig = signOnFlightPoll(
       modifiedMessage, modifiedMsgHash, STANDARD_SRC_TX_ID_2, activeRelayer1.private
@@ -1191,31 +1284,28 @@ describeDevNode('pallet_cccp_relay_queue - standard_on_flights', (context) => {
     );
     const newMsgHash = computeMsgHash(newMessage);
     const newSrcTxId = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    await setSocketRequest(context, socket, newMessage, SOCKET_STATUS.REQUESTED);
 
-    const sig1 = signOnFlightPoll(newMessage, newMsgHash, newSrcTxId, activeRelayer1.private);
-
-    await context.polkadotApi.tx.cccpRelayQueue.onFlightPoll({
+    const sig = signOnFlightPoll(newMessage, newMsgHash, newSrcTxId, activeRelayer1.private);
+    const submission = {
       authorityId: activeRelayer1Key.address,
       msg: newMessage,
       msgHash: newMsgHash,
       srcTxId: newSrcTxId,
-    }, sig1).send();
+    };
+
+    await context.polkadotApi.tx.cccpRelayQueue.onFlightPoll(submission, sig).send();
+    await context.createBlock();
+    expect(await getExtrinsicResult(context, 'cccpRelayQueue', 'onFlightPoll')).is.null;
+
+    // Vote again with the same relayer: validate_unsigned only checks the signature, the pallet rejects it
+    await context.polkadotApi.tx.cccpRelayQueue.onFlightPoll(submission, sig).send();
     await context.createBlock();
 
-    // Try to vote again with same relayer (should be rejected by transaction pool)
-    const sig2 = signOnFlightPoll(newMessage, newMsgHash, newSrcTxId, activeRelayer1.private);
+    const extrinsicResult = await getExtrinsicResult(context, 'cccpRelayQueue', 'onFlightPoll');
+    expect(extrinsicResult).eq('TransferAlreadyOnFlight');
 
-    let errorMsg = '';
-    await context.polkadotApi.tx.cccpRelayQueue.onFlightPoll({
-      authorityId: activeRelayer1Key.address,
-      msg: newMessage,
-      msgHash: newMsgHash,
-      srcTxId: newSrcTxId,
-    }, sig2).send().catch((err: Error) => {
-      errorMsg = err.message;
-    });
-
-    // Expect transaction pool rejection (error 1013: Transaction Already Imported)
-    expect(errorMsg).contains('1013');
+    const rawOnFlight: any = await context.polkadotApi.query.cccpRelayQueue.onFlightTransfers(newMsgHash);
+    expect(rawOnFlight.toJSON().onFlightVoters.length).eq(1);
   });
 });

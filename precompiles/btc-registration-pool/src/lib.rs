@@ -131,18 +131,21 @@ where
 		let mut vault_addresses: Vec<BitcoinAddressString> = vec![];
 
 		let target_round = Self::target_round(pool_round);
-		pallet_btc_registration_pool::RegistrationPool::<Runtime>::iter_prefix(target_round)
-			.for_each(|(bfc_address, relay_target)| {
-				user_bfc_addresses.push(Address(bfc_address.into()));
-				refund_addresses
-					.push(BitcoinAddressString::from(relay_target.refund_address.into_inner()));
+		for (bfc_address, relay_target) in
+			pallet_btc_registration_pool::RegistrationPool::<Runtime>::iter_prefix(target_round)
+		{
+			// one read per entry: any signed account can grow this map
+			handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
+			user_bfc_addresses.push(Address(bfc_address.into()));
+			refund_addresses
+				.push(BitcoinAddressString::from(relay_target.refund_address.into_inner()));
 
-				let vault_address = match relay_target.vault.address {
-					AddressState::Pending => BoundedVec::default(),
-					AddressState::Generated(address) => address,
-				};
-				vault_addresses.push(BitcoinAddressString::from(vault_address.into_inner()));
-			});
+			let vault_address = match relay_target.vault.address {
+				AddressState::Pending => BoundedVec::default(),
+				AddressState::Generated(address) => address,
+			};
+			vault_addresses.push(BitcoinAddressString::from(vault_address.into_inner()));
+		}
 		Ok((user_bfc_addresses, refund_addresses, vault_addresses))
 	}
 
@@ -169,14 +172,17 @@ where
 			}
 		}
 
-		pallet_btc_registration_pool::RegistrationPool::<Runtime>::iter_prefix(target_round)
-			.for_each(|(bfc_address, relay_target)| {
-				if matches!(relay_target.vault.address, AddressState::Pending) {
-					user_bfc_addresses.push(Address(bfc_address.into()));
-					refund_addresses
-						.push(BitcoinAddressString::from(relay_target.refund_address.into_inner()));
-				}
-			});
+		for (bfc_address, relay_target) in
+			pallet_btc_registration_pool::RegistrationPool::<Runtime>::iter_prefix(target_round)
+		{
+			// one read per entry: any signed account can grow this map
+			handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
+			if matches!(relay_target.vault.address, AddressState::Pending) {
+				user_bfc_addresses.push(Address(bfc_address.into()));
+				refund_addresses
+					.push(BitcoinAddressString::from(relay_target.refund_address.into_inner()));
+			}
+		}
 		Ok((user_bfc_addresses, refund_addresses))
 	}
 
@@ -214,15 +220,19 @@ where
 
 		let target_round = Self::target_round(pool_round);
 
-		Ok(pallet_btc_registration_pool::PendingSetRefunds::<Runtime>::iter_prefix(target_round)
-			.map(|(who, pending)| {
-				(
-					Address(who.into()),
-					BitcoinAddressString::from(pending.old.into_inner()),
-					BitcoinAddressString::from(pending.new.into_inner()),
-				)
-			})
-			.collect())
+		let mut pending_refunds = vec![];
+		for (who, pending) in
+			pallet_btc_registration_pool::PendingSetRefunds::<Runtime>::iter_prefix(target_round)
+		{
+			// one read per entry: every registered user can add one
+			handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
+			pending_refunds.push((
+				Address(who.into()),
+				BitcoinAddressString::from(pending.old.into_inner()),
+				BitcoinAddressString::from(pending.new.into_inner()),
+			));
+		}
+		Ok(pending_refunds)
 	}
 
 	#[precompile::public("vaultAddresses(uint32)")]
@@ -234,17 +244,17 @@ where
 	) -> EvmResult<Vec<BitcoinAddressString>> {
 		handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
 
-		let vault_addresses: Vec<BitcoinAddressString> =
+		let mut vault_addresses: Vec<BitcoinAddressString> = vec![];
+		for (_, relay_target) in
 			pallet_btc_registration_pool::RegistrationPool::<Runtime>::iter_prefix(
 				Self::target_round(pool_round),
-			)
-			.filter_map(|(_, relay_target)| match relay_target.vault.address {
-				AddressState::Pending => None,
-				AddressState::Generated(address) => {
-					Some(BitcoinAddressString::from(address.into_inner()))
-				},
-			})
-			.collect();
+			) {
+			// one read per entry: any signed account can grow this map
+			handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
+			if let AddressState::Generated(address) = relay_target.vault.address {
+				vault_addresses.push(BitcoinAddressString::from(address.into_inner()));
+			}
+		}
 
 		Ok(vault_addresses)
 	}
@@ -302,12 +312,14 @@ where
 	) -> EvmResult<Vec<BitcoinAddressString>> {
 		handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
 
-		let refund_addresses: Vec<BitcoinAddressString> =
-			pallet_btc_registration_pool::BondedRefund::<Runtime>::iter_prefix(Self::target_round(
-				pool_round,
-			))
-			.map(|(address, _)| BitcoinAddressString::from(address.into_inner()))
-			.collect();
+		let mut refund_addresses: Vec<BitcoinAddressString> = vec![];
+		for (address, _) in pallet_btc_registration_pool::BondedRefund::<Runtime>::iter_prefix(
+			Self::target_round(pool_round),
+		) {
+			// one read per entry: any signed account can grow this map
+			handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
+			refund_addresses.push(BitcoinAddressString::from(address.into_inner()));
+		}
 		Ok(refund_addresses)
 	}
 
@@ -366,11 +378,14 @@ where
 	) -> EvmResult<Vec<UnboundedString>> {
 		handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
 
-		let descriptors: Vec<UnboundedString> = pallet_btc_registration_pool::BondedDescriptor::<
-			Runtime,
-		>::iter_prefix(Self::target_round(pool_round))
-		.map(|(_, desc)| UnboundedString::from(desc))
-		.collect();
+		let mut descriptors: Vec<UnboundedString> = vec![];
+		for (_, desc) in pallet_btc_registration_pool::BondedDescriptor::<Runtime>::iter_prefix(
+			Self::target_round(pool_round),
+		) {
+			// one read per entry: grows with every registered vault
+			handle.record_cost(RuntimeHelper::<Runtime>::db_read_gas_cost())?;
+			descriptors.push(UnboundedString::from(desc));
+		}
 		Ok(descriptors)
 	}
 

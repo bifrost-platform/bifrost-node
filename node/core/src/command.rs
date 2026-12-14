@@ -1,13 +1,13 @@
 use crate::cli::{Cli, Subcommand};
 
 use bifrost_common_node::{
-	cli_opt::{BackendType, BackendTypeConfig, RpcConfig},
+	cli_opt::{BackendType, BackendTypeConfig, EthApi, RpcConfig},
 	service::HostFunctions,
 };
 
 use frame_benchmarking_cli::{BenchmarkCmd, SUBSTRATE_REFERENCE_HARDWARE};
 
-use sc_cli::SubstrateCli;
+use sc_cli::{SubstrateCli, WasmtimeInstantiationStrategy};
 use sc_service::PartialComponents;
 
 trait IdentifyChain {
@@ -113,6 +113,21 @@ impl SubstrateCli for Cli {
 	}
 }
 
+/// Most traces a node with a pooling wasmtime strategy runs at once. Its runtime runs at most 128
+/// instances at once, shared with block import and `eth_call`, and a trace holds one until it ends.
+const POOLED_MAX_TRACE_PERMITS: u32 = 64;
+
+/// The lower `--ethapi-max-permits` to use when tracing is on and the strategy is a pooling one.
+fn capped_trace_permits(cli: &Cli) -> Option<u32> {
+	let pooling = matches!(
+		cli.run.import_params.wasmtime_instantiation_strategy,
+		WasmtimeInstantiationStrategy::Pooling | WasmtimeInstantiationStrategy::PoolingCopyOnWrite
+	);
+	let tracing = cli.ethapi.iter().any(|api| matches!(api, EthApi::Debug | EthApi::Trace));
+	(pooling && tracing && cli.ethapi_max_permits > POOLED_MAX_TRACE_PERMITS)
+		.then_some(POOLED_MAX_TRACE_PERMITS)
+}
+
 /// Parse and run command line arguments
 pub fn run() -> sc_cli::Result<()> {
 	let cli = Cli::from_args();
@@ -130,6 +145,7 @@ pub fn run() -> sc_cli::Result<()> {
 		logs_request_timeout: cli.logs_request_timeout,
 		execute_gas_limit_multiplier: cli.execute_gas_limit_multiplier,
 		state_override_max_storage_keys: cli.state_override_max_storage_keys,
+		logs_journal_max_total_bytes: cli.logs_journal_max_total_bytes,
 		tracing_raw_max_memory_usage: cli.tracing_raw_max_memory_usage,
 		frontier_backend_type: match cli.frontier_backend_type {
 			BackendType::KeyValue => BackendTypeConfig::KeyValue,
@@ -144,9 +160,9 @@ pub fn run() -> sc_cli::Result<()> {
 
 	match &cli.subcommand {
 		Some(Subcommand::Key(cmd)) => cmd.run(&cli),
-		Some(Subcommand::BuildSpec(cmd)) => {
-			let runner = cli.create_runner(cmd)?;
-			runner.sync_run(|config| cmd.run(config.chain_spec, config.network))
+		Some(Subcommand::ExportChainSpec(cmd)) => {
+			let chain_spec = cli.load_spec(&cmd.chain)?;
+			cmd.run(chain_spec)
 		},
 		Some(Subcommand::CheckBlock(cmd)) => {
 			let runner = cli.create_runner(cmd)?;
@@ -500,6 +516,17 @@ pub fn run() -> sc_cli::Result<()> {
 			let runner = cli.create_runner(&cli.run)?;
 			let chain_spec = &runner.config().chain_spec;
 
+			let mut rpc_config = rpc_config;
+			if let Some(permits) = capped_trace_permits(&cli) {
+				log::warn!(
+					"--ethapi-max-permits lowered from {} to {permits}: a pooling wasmtime \
+					 instantiation strategy runs at most 128 runtime instances at once, so more \
+					 traces would hold up block import. Use a recreate-instance strategy for more.",
+					rpc_config.ethapi_max_permits,
+				);
+				rpc_config.ethapi_max_permits = permits;
+			}
+
 			if chain_spec.is_dev() {
 				if cli.sealing {
 					runner.run_node_until_exit(|config| async move {
@@ -539,5 +566,37 @@ pub fn run() -> sc_cli::Result<()> {
 				})
 			}
 		},
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use clap::Parser;
+
+	fn cap(args: &[&str]) -> Option<u32> {
+		capped_trace_permits(&Cli::try_parse_from([&["bifrost-node"], args].concat()).unwrap())
+	}
+
+	#[test]
+	fn trace_permits_are_capped_only_on_pooling_nodes_that_trace() {
+		assert_eq!(cap(&["--ethapi", "debug"]), Some(POOLED_MAX_TRACE_PERMITS));
+		assert_eq!(cap(&["--ethapi", "txpool,trace", "--ethapi-max-permits", "100"]), Some(64));
+		assert_eq!(
+			cap(&["--ethapi", "trace", "--wasmtime-instantiation-strategy", "pooling"]),
+			Some(64)
+		);
+		assert_eq!(cap(&["--ethapi", "debug", "--ethapi-max-permits", "64"]), None);
+		assert_eq!(cap(&["--ethapi", "txpool"]), None);
+		assert_eq!(cap(&[]), None);
+		assert_eq!(
+			cap(&[
+				"--ethapi",
+				"debug,trace",
+				"--wasmtime-instantiation-strategy",
+				"recreate-instance-copy-on-write"
+			]),
+			None
+		);
 	}
 }

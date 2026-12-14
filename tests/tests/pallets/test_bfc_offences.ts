@@ -42,11 +42,13 @@ describeDevNode('pallet_bfc_offences - simple validator offences', (context) => 
       'http://localhost:9934',
       {
         'jsonrpc': '2.0',
-        'method': 'author_rotateKeys',
+        'method': 'author_rotateKeysWithOwner',
+        'params': [baltathar.address],
         'id': 1,
       },
     );
-    const sessionKey = response.data.result.slice(2);
+    const { keys: generatedKeys, proof } = response.data.result;
+    const sessionKey = generatedKeys.slice(2);
     const auraSessionKey = `0x${sessionKey.slice(0, 64)}`;
     const granSessionKey = `0x${sessionKey.slice(64, 128)}`;
     const imonlineSessionKey = `0x${sessionKey.slice(128)}`;
@@ -60,7 +62,7 @@ describeDevNode('pallet_bfc_offences - simple validator offences', (context) => 
       grandpa: granSessionKey,
       imOnline: imonlineSessionKey,
     };
-    await context.polkadotApi.tx.session.setKeys(keys, '0x00').signAndSend(baltathar, { nonce: -1 });
+    await context.polkadotApi.tx.session.setKeys(keys, proof).signAndSend(baltathar, { nonce: -1 });
     await context.createBlock();
 
     const hasAuraKey = await axios.post(
@@ -442,11 +444,13 @@ describeDevNode('pallet_bfc_offences - update bond less pending request #1', (co
       'http://localhost:9934',
       {
         'jsonrpc': '2.0',
-        'method': 'author_rotateKeys',
+        'method': 'author_rotateKeysWithOwner',
+        'params': [baltathar.address],
         'id': 1,
       },
     );
-    const sessionKey = response.data.result.slice(2);
+    const { keys: generatedKeys, proof } = response.data.result;
+    const sessionKey = generatedKeys.slice(2);
     const auraSessionKey = `0x${sessionKey.slice(0, 64)}`;
     const granSessionKey = `0x${sessionKey.slice(64, 128)}`;
     const imonlineSessionKey = `0x${sessionKey.slice(128)}`;
@@ -460,7 +464,7 @@ describeDevNode('pallet_bfc_offences - update bond less pending request #1', (co
       grandpa: granSessionKey,
       imOnline: imonlineSessionKey,
     };
-    await context.polkadotApi.tx.session.setKeys(keys, '0x00').signAndSend(baltathar, { nonce: -1 });
+    await context.polkadotApi.tx.session.setKeys(keys, proof).signAndSend(baltathar, { nonce: -1 });
     await context.createBlock();
   });
 
@@ -687,11 +691,13 @@ describeDevNode('pallet_bfc_offences - update bond less pending request #2', (co
       'http://localhost:9934',
       {
         'jsonrpc': '2.0',
-        'method': 'author_rotateKeys',
+        'method': 'author_rotateKeysWithOwner',
+        'params': [baltathar.address],
         'id': 1,
       },
     );
-    const sessionKey = response.data.result.slice(2);
+    const { keys: generatedKeys, proof } = response.data.result;
+    const sessionKey = generatedKeys.slice(2);
     const auraSessionKey = `0x${sessionKey.slice(0, 64)}`;
     const granSessionKey = `0x${sessionKey.slice(64, 128)}`;
     const imonlineSessionKey = `0x${sessionKey.slice(128)}`;
@@ -705,7 +711,7 @@ describeDevNode('pallet_bfc_offences - update bond less pending request #2', (co
       grandpa: granSessionKey,
       imOnline: imonlineSessionKey,
     };
-    await context.polkadotApi.tx.session.setKeys(keys, '0x00').signAndSend(baltathar, { nonce: -1 });
+    await context.polkadotApi.tx.session.setKeys(keys, proof).signAndSend(baltathar, { nonce: -1 });
     await context.createBlock();
   });
 
@@ -871,11 +877,13 @@ describeDevNode('pallet_bfc_offences - minimum bond requirement', (context) => {
       'http://localhost:9934',
       {
         'jsonrpc': '2.0',
-        'method': 'author_rotateKeys',
+        'method': 'author_rotateKeysWithOwner',
+        'params': [baltathar.address],
         'id': 1,
       },
     );
-    const sessionKey = response.data.result.slice(2);
+    const { keys: generatedKeys, proof } = response.data.result;
+    const sessionKey = generatedKeys.slice(2);
     const auraSessionKey = `0x${sessionKey.slice(0, 64)}`;
     const granSessionKey = `0x${sessionKey.slice(64, 128)}`;
     const imonlineSessionKey = `0x${sessionKey.slice(128)}`;
@@ -889,7 +897,7 @@ describeDevNode('pallet_bfc_offences - minimum bond requirement', (context) => {
       grandpa: granSessionKey,
       imOnline: imonlineSessionKey,
     };
-    await context.polkadotApi.tx.session.setKeys(keys, '0x00').signAndSend(baltathar, { nonce: -1 });
+    await context.polkadotApi.tx.session.setKeys(keys, proof).signAndSend(baltathar, { nonce: -1 });
     await context.createBlock();
   });
 

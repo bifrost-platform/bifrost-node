@@ -15,7 +15,7 @@ pub use miniscript::{
 	Descriptor,
 };
 
-use sp_core::{ConstU32, RuntimeDebug};
+use sp_core::ConstU32;
 use sp_runtime::{BoundedBTreeMap, BoundedVec};
 use sp_std::vec::Vec;
 
@@ -53,7 +53,7 @@ pub type UnboundedBytes = Vec<u8>;
 	PartialEq,
 	TypeInfo,
 	MaxEncodedLen,
-	RuntimeDebug,
+	Debug,
 )]
 /// A 33 byte length public key.
 pub struct Public(pub [u8; 33]);
@@ -156,7 +156,7 @@ pub enum AddressState {
 	Clone,
 	Encode,
 	Decode,
-	RuntimeDebug,
+	Debug,
 	TypeInfo,
 	MaxEncodedLen,
 	Default,

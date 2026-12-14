@@ -44,8 +44,6 @@ use sp_runtime::{
 };
 pub use sp_runtime::{traits, ExtrinsicInclusionMode, Perbill, Percent, Permill};
 use sp_std::prelude::*;
-#[cfg(feature = "std")]
-use sp_version::NativeVersion;
 use sp_version::RuntimeVersion;
 
 use parity_scale_codec::{Decode, Encode};
@@ -66,8 +64,7 @@ use pallet_grandpa::{
 use pallet_identity::legacy::IdentityInfo;
 use pallet_im_online::sr25519::AuthorityId as ImOnlineId;
 pub use pallet_timestamp::Call as TimestampCall;
-#[allow(deprecated)]
-use pallet_transaction_payment::CurrencyAdapter;
+use pallet_transaction_payment::FungibleAdapter;
 
 pub use frame_support::{
 	derive_impl,
@@ -105,6 +102,7 @@ pub type Block = generic::Block<Header, UncheckedExtrinsic>;
 
 /// The `TransactionExtension` to the basic transaction logic.
 pub type TxExtension = (
+	frame_system::AuthorizeCall<Runtime>,
 	bifrost_common_runtime::extensions::CheckBlockedOrigin<Runtime, RuntimeCall>,
 	frame_system::CheckNonZeroSender<Runtime>,
 	frame_system::CheckSpecVersion<Runtime>,
@@ -132,8 +130,13 @@ impl frame_support::traits::Get<Vec<H160>> for PrecompileAddresses {
 
 /// All migrations executed on runtime upgrade as a nested tuple of types implementing
 /// `OnRuntimeUpgrade`.
-type SingleBlockMigrations =
-	(bifrost_common_runtime::migrations::EnsurePrecompileCode<Runtime, PrecompileAddresses>,);
+type SingleBlockMigrations = (
+	bifrost_common_runtime::migrations::EnsurePrecompileCode<Runtime, PrecompileAddresses>,
+	// stable2611: collective proposal hash is now `hash((call, threshold))` (storage version 5)
+	bifrost_common_runtime::migrations::ClearMotionsToV5<Runtime, CouncilInstance>,
+	bifrost_common_runtime::migrations::ClearMotionsToV5<Runtime, TechCommitteeInstance>,
+	bifrost_common_runtime::migrations::ClearMotionsToV5<Runtime, RelayExecutiveInstance>,
+);
 
 /// Executive: handles dispatch to the various modules.
 pub type Executive = frame_executive::Executive<
@@ -172,7 +175,7 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
 	// The version of the authorship interface.
 	authoring_version: 1,
 	// The version of the runtime spec.
-	spec_version: 1_000_011,
+	spec_version: 1_000_012,
 	// The version of the implementation of the spec.
 	impl_version: 1,
 	// A list of supported runtime APIs along with their versions.
@@ -188,12 +191,6 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
 const MAXIMUM_BLOCK_WEIGHT: Weight =
 	Weight::from_parts(WEIGHT_REF_TIME_PER_SECOND.saturating_div(2), u64::MAX);
 
-/// The version information used to identify this runtime when compiled natively.
-#[cfg(feature = "std")]
-pub fn native_version() -> NativeVersion {
-	NativeVersion { runtime_version: VERSION, can_author_with: Default::default() }
-}
-
 /// We allow `Normal` extrinsics to fill up the block up to 75%, the rest can be used
 /// by  Operational  extrinsics.
 const NORMAL_DISPATCH_RATIO: Perbill = Perbill::from_percent(75);
@@ -203,8 +200,9 @@ parameter_types! {
 	pub const BlockHashCount: BlockNumber = 256;
 	pub BlockWeights: frame_system::limits::BlockWeights = frame_system::limits::BlockWeights
 		::with_sensible_defaults(MAXIMUM_BLOCK_WEIGHT, NORMAL_DISPATCH_RATIO);
-	pub BlockLength: frame_system::limits::BlockLength = frame_system::limits::BlockLength
-		::max_with_normal_ratio(5 * 1024 * 1024, NORMAL_DISPATCH_RATIO);
+	pub BlockLength: frame_system::limits::BlockLength = frame_system::limits::BlockLength::builder()
+		.normal_ratio(5 * 1024 * 1024, NORMAL_DISPATCH_RATIO)
+		.build();
 	pub const SS58Prefix: u8 = 42;
 }
 
@@ -352,8 +350,6 @@ impl pallet_balances::Config for Runtime {
 	type ExistentialDeposit = ConstU128<0>;
 	type AccountStore = System;
 	type WeightInfo = pallet_balances::weights::SubstrateWeight<Runtime>;
-	type FreezeIdentifier = ();
-	type MaxFreezes = ConstU32<0>;
 	type RuntimeHoldReason = RuntimeHoldReason;
 	type RuntimeFreezeReason = RuntimeFreezeReason;
 	type DoneSlashHandler = ();
@@ -386,6 +382,26 @@ where
 	}
 }
 
+// substrate-based transactions (`FungibleAdapter` pays fees as `Credit`); same split and treasury
+// `Deposit` event as the `NegativeImbalance` path above
+impl OnUnbalanced<Credit<AccountId, Balances>> for DealWithFees<Runtime> {
+	fn on_unbalanceds(mut fees_then_tips: impl Iterator<Item = Credit<AccountId, Balances>>) {
+		// tips are dropped, i.e. burned
+		if let Some(fees) = fees_then_tips.next() {
+			// for fees, 20% are burned, 80% to the treasury
+			let (_, to_treasury) = fees.ration(20, 80);
+			let value = to_treasury.peek();
+			if value > 0 {
+				let _ = <Balances as frame_support::traits::fungible::Balanced<AccountId>>::resolve(
+					&Treasury::account_id(),
+					to_treasury,
+				);
+				System::deposit_event(pallet_treasury::Event::<Runtime>::Deposit { value });
+			}
+		}
+	}
+}
+
 parameter_types! {
 	pub const TransactionByteFee: Balance = TRANSACTION_BYTE_FEE;
 }
@@ -395,7 +411,7 @@ parameter_types! {
 #[allow(deprecated)]
 impl pallet_transaction_payment::Config for Runtime {
 	type RuntimeEvent = RuntimeEvent;
-	type OnChargeTransaction = CurrencyAdapter<Balances, DealWithFees<Runtime>>;
+	type OnChargeTransaction = FungibleAdapter<Balances, DealWithFees<Runtime>>;
 	type OperationalFeeMultiplier = ConstU8<5>;
 	type WeightToFee = IdentityFee<Balance>;
 	type LengthToFee = ConstantMultiplier<Balance, TransactionByteFee>;
@@ -770,6 +786,43 @@ where
 	type RuntimeCall = RuntimeCall;
 }
 
+impl<C> frame_system::offchain::CreateTransaction<C> for Runtime
+where
+	RuntimeCall: From<C>,
+{
+	type Extension = TxExtension;
+
+	fn create_transaction(call: RuntimeCall, extension: TxExtension) -> UncheckedExtrinsic {
+		fp_self_contained::UncheckedExtrinsic(generic::UncheckedExtrinsic::new_transaction(
+			call, extension,
+		))
+	}
+}
+
+/// Used by im-online heartbeats, which are general (unsigned) transactions authorized by
+/// `frame_system::AuthorizeCall`.
+impl<C> frame_system::offchain::CreateAuthorizedTransaction<C> for Runtime
+where
+	RuntimeCall: From<C>,
+{
+	fn create_extension() -> TxExtension {
+		(
+			frame_system::AuthorizeCall::<Runtime>::new(),
+			bifrost_common_runtime::extensions::CheckBlockedOrigin::<Runtime, RuntimeCall>::new(),
+			frame_system::CheckNonZeroSender::<Runtime>::new(),
+			frame_system::CheckSpecVersion::<Runtime>::new(),
+			frame_system::CheckTxVersion::<Runtime>::new(),
+			frame_system::CheckGenesis::<Runtime>::new(),
+			frame_system::CheckEra::<Runtime>::from(generic::Era::Immortal),
+			frame_system::CheckNonce::<Runtime>::from(0),
+			frame_system::CheckWeight::<Runtime>::new(),
+			pallet_transaction_payment::ChargeTransactionPayment::<Runtime>::from(0),
+			frame_metadata_hash_extension::CheckMetadataHash::<Runtime>::new(false),
+			frame_system::WeightReclaim::<Runtime>::new(),
+		)
+	}
+}
+
 /// The module that manages validator livenesses.
 impl pallet_im_online::Config for Runtime {
 	type AuthorityId = ImOnlineId;
@@ -865,6 +918,8 @@ parameter_types! {
 	pub const DefaultMaxSelectedFullCandidates: u32 = 10;
 	/// Default maximum basicvalidators selected per round, default at genesis.
 	pub const DefaultMaxSelectedBasicCandidates: u32 = 10;
+	/// Most nominators paid in one block; a validator with more is paid over several blocks.
+	pub const MaxNominatorPayoutsPerBlock: u32 = 500;
 	/// Maximum top nominations per candidate.
 	pub const MaxTopNominationsPerCandidate: u32 = 2;
 	/// Maximum bottom nominations per candidate.
@@ -911,6 +966,7 @@ impl pallet_bfc_staking::Config for Runtime {
 	type DefaultMaxSelectedFullCandidates = DefaultMaxSelectedFullCandidates;
 	type DefaultMaxSelectedBasicCandidates = DefaultMaxSelectedBasicCandidates;
 	type MaxTopNominationsPerCandidate = MaxTopNominationsPerCandidate;
+	type MaxNominatorPayoutsPerBlock = MaxNominatorPayoutsPerBlock;
 	type MaxBottomNominationsPerCandidate = MaxBottomNominationsPerCandidate;
 	type MaxNominationsPerNominator = MaxNominationsPerNominator;
 	type DefaultFullValidatorCommission = DefaultFullValidatorCommission;
@@ -936,6 +992,8 @@ impl pallet_bfc_utility::Config for Runtime {
 parameter_types! {
 	pub const BifrostChainId: u64 = 49088; // 0xbfc0
 	pub BlockGasLimit: U256 = U256::from(NORMAL_DISPATCH_RATIO * MAXIMUM_BLOCK_WEIGHT.ref_time() / WEIGHT_PER_GAS);
+	/// EIP-7825 per-transaction gas cap (same value as `fp_evm::MAX_TRANSACTION_GAS_LIMIT`).
+	pub TransactionGasLimit: Option<U256> = Some(U256::from(60_000_000u64));
 	pub WeightPerGas: Weight = Weight::from_parts(WEIGHT_PER_GAS, 0);
 	pub PrecompilesValue: Precompiles = BifrostPrecompiles::<_>::new();
 	/// The amount of gas per pov. A ratio of 4 if we convert ref_time to gas and we compare
@@ -1002,6 +1060,7 @@ impl pallet_evm::Config for Runtime {
 	type AccountProvider = pallet_evm::FrameSystemAccountProvider<Self>;
 	type Currency = Balances;
 	type BlockGasLimit = BlockGasLimit;
+	type TransactionGasLimit = TransactionGasLimit;
 	type ChainId = BifrostChainId;
 	type BlockHashMapping = EthereumBlockHashMapping<Self>;
 	type Runner = pallet_evm::runner::stack::Runner<Self>;
@@ -1037,6 +1096,8 @@ impl pallet_ethereum::Config for Runtime {
 	type StateRoot = pallet_ethereum::IntermediateStateRoot<Self::Version>;
 	type PostLogContent = PostBlockAndTxnHashes;
 	type ExtraDataLength = ConstU32<30>;
+	/// Keep accepting legacy transactions without an EIP-155 chain id.
+	type AllowUnprotectedTxs = frame_support::traits::ConstBool<true>;
 }
 
 parameter_types! {
@@ -1473,3 +1534,85 @@ mod benches {
 
 bifrost_common_runtime::impl_common_runtime_apis!();
 bifrost_common_runtime::impl_self_contained_call!();
+
+#[cfg(test)]
+mod upgrade_tests {
+	use super::*;
+
+	/// From the live chain's on-chain storage versions (spec 1_000_011, read 2026-12-14; an absent
+	/// key reads as 0), the upgrade migrations leave every pallet at its in-code version.
+	#[test]
+	fn migrations_align_every_storage_version() {
+		use frame_support::traits::{
+			OnGenesis, OnRuntimeUpgrade, PalletsInfoAccess, STORAGE_VERSION_STORAGE_KEY_POSTFIX,
+		};
+		use sp_io::hashing::twox_128;
+		let key = |name: &str| {
+			[twox_128(name.as_bytes()), twox_128(STORAGE_VERSION_STORAGE_KEY_POSTFIX)].concat()
+		};
+		let versions = || {
+			AllPalletsWithSystem::infos()
+				.into_iter()
+				.map(|p| {
+					(p.name, frame_support::storage::unhashed::get_or_default::<u16>(&key(p.name)))
+				})
+				.collect::<Vec<_>>()
+		};
+		let live: &[(&str, u16)] = &[
+			("System", 0),
+			("Timestamp", 0),
+			("Aura", 0),
+			("Authorship", 0),
+			("Session", 1),
+			("Historical", 1),
+			("Offences", 1),
+			("ImOnline", 1),
+			("Grandpa", 5),
+			("Balances", 1),
+			("TransactionPayment", 0),
+			("RelayManager", 4),
+			("BfcStaking", 6),
+			("BfcUtility", 4),
+			("BfcOffences", 3),
+			("Utility", 0),
+			("Identity", 2),
+			("SafeMode", 0),
+			("TxPause", 0),
+			("EVM", 0),
+			("Ethereum", 0),
+			("BaseFee", 0),
+			("Scheduler", 4),
+			("Council", 4),
+			("TechnicalCommittee", 4),
+			("CouncilMembership", 4),
+			("TechnicalMembership", 4),
+			("Treasury", 0),
+			("Preimage", 1),
+			("RelayExecutive", 4),
+			("RelayExecutiveMembership", 4),
+			("BtcSocketQueue", 7),
+			("BtcRegistrationPool", 2),
+			("Blaze", 14),
+			("BifrostTransactionPayment", 2),
+			("CCCPRelayQueue", 17),
+			("OracleRegistry", 1),
+			("TrancheSystem", 7),
+			("TranchePermissions", 2),
+			("TrancheInvestmentsV2", 0),
+			("TrancheTxRegistryV3", 2),
+			("Sudo", 0),
+			("MultiBlockMigrations", 0),
+		];
+		sp_io::TestExternalities::default().execute_with(|| {
+			<AllPalletsWithSystem as OnGenesis>::on_genesis(); // stamps every in-code version
+			let in_code = versions();
+			assert_eq!(in_code.len(), live.len());
+			for (name, version) in live {
+				frame_support::storage::unhashed::put(&key(name), version);
+			}
+
+			SingleBlockMigrations::on_runtime_upgrade();
+			assert_eq!(versions(), in_code);
+		});
+	}
+}

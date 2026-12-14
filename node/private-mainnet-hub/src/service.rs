@@ -20,7 +20,7 @@ use fc_rpc_core::types::{FeeHistoryCache, FilterPool};
 use sc_client_api::{Backend, BlockBackend, BlockchainEvents};
 use sc_consensus_aura::{ImportQueueParams, SlotProportion, StartAuraParams};
 pub use sc_executor::WasmExecutor;
-use sc_network::service::traits::NetworkService;
+use sc_network::{config::NetworkBackendType, service::traits::NetworkService};
 use sc_network_sync::SyncingService;
 use sc_service::{
 	error::Error as ServiceError, Configuration, RpcHandlers, SpawnTaskHandle, TaskManager,
@@ -40,23 +40,6 @@ const GRANDPA_JUSTIFICATION_PERIOD: u32 = 512;
 /// Private mainnet hub runtime executor
 pub mod private_mainnet_hub {
 	pub use bifrost_private_mainnet_hub_runtime::RuntimeApi;
-
-	pub struct ExecutorDispatch;
-	impl sc_executor::NativeExecutionDispatch for ExecutorDispatch {
-		#[cfg(feature = "runtime-benchmarks")]
-		type ExtendHostFunctions = frame_benchmarking::benchmarking::HostFunctions;
-
-		#[cfg(not(feature = "runtime-benchmarks"))]
-		type ExtendHostFunctions = fp_ext::bifrost_ext::HostFunctions;
-
-		fn dispatch(method: &str, data: &[u8]) -> Option<Vec<u8>> {
-			bifrost_private_mainnet_hub_runtime::api::dispatch(method, data)
-		}
-
-		fn native_version() -> sc_executor::NativeVersion {
-			bifrost_private_mainnet_hub_runtime::native_version()
-		}
-	}
 }
 
 /// The full client type definition.
@@ -70,12 +53,17 @@ type FullBackend = sc_service::TFullBackend<Block>;
 type FullSelectChain = sc_consensus::LongestChain<FullBackend, Block>;
 
 /// The transaction pool type definition.
-pub type TransactionPool = sc_transaction_pool::TransactionPoolHandle<Block, FullClient>;
+pub type TransactionPool = sc_transaction_pool::TransactionPoolHandle<Block>;
 
 /// Builds a new service for a full client.
 pub fn new_full(config: Configuration, rpc_config: RpcConfig) -> Result<TaskManager, ServiceError> {
-	new_full_base::<sc_network::NetworkWorker<_, _>>(config, rpc_config)
-		.map(|NewFullBase { task_manager, .. }| task_manager)
+	match config.network.network_backend {
+		NetworkBackendType::Libp2p =>
+			new_full_base::<sc_network::NetworkWorker<_, _>>(config, rpc_config),
+		NetworkBackendType::Litep2p =>
+			new_full_base::<sc_network::Litep2pNetworkBackend>(config, rpc_config),
+	}
+	.map(|NewFullBase { task_manager, .. }| task_manager)
 }
 
 /// Result of [`new_full_base`].
@@ -120,7 +108,7 @@ pub fn new_partial(
 		FullBackend,
 		FullSelectChain,
 		sc_consensus::DefaultImportQueue<Block>,
-		sc_transaction_pool::TransactionPoolHandle<Block, FullClient>,
+		sc_transaction_pool::TransactionPoolHandle<Block>,
 		(
 			sc_consensus_grandpa::GrandpaBlockImport<
 				FullBackend,
@@ -154,6 +142,7 @@ pub fn new_partial(
 			telemetry.as_ref().map(|(_, telemetry)| telemetry.handle()),
 			executor,
 			true,
+			Vec::new(),
 		)?;
 	let client = Arc::new(client);
 
@@ -270,18 +259,20 @@ where
 		Vec::default(),
 	));
 
-	let (network, system_rpc_tx, tx_handler_controller, sync_service) =
+	let (network, system_rpc_tx, tx_handler_controller, sync_service, _bitswap_handle) =
 		sc_service::build_network(sc_service::BuildNetworkParams {
 			config: &config,
 			net_config,
 			client: client.clone(),
 			transaction_pool: transaction_pool.clone(),
 			spawn_handle: task_manager.spawn_handle(),
+			spawn_essential_handle: task_manager.spawn_essential_handle(),
 			import_queue,
 			block_announce_validator_builder: None,
 			warp_sync_config: Some(WarpSyncConfig::WithProvider(warp_sync)),
 			block_relay: None,
 			metrics,
+			gap_sync_body_policy: None,
 		})?;
 
 	if config.offchain_worker.enabled {
@@ -347,7 +338,7 @@ where
 		telemetry: telemetry.as_mut(),
 		tracing_execute_block: None,
 	})
-	.ok();
+	.map(Some)?;
 
 	if is_authority {
 		let proposer_factory = sc_basic_authorship::ProposerFactory::new(
@@ -536,6 +527,7 @@ pub fn build_rpc_extensions_builder(
 					b.clone(),
 					3,
 					0,
+					None, // state_pruning_blocks
 					SyncStrategy::Normal,
 					sync_service.clone(),
 					pubsub_notification_sinks.clone(),
@@ -618,6 +610,7 @@ pub fn build_rpc_extensions_builder(
 			logs_request_timeout: rpc_config.logs_request_timeout,
 			execute_gas_limit_multiplier: rpc_config.execute_gas_limit_multiplier,
 			state_override_max_storage_keys: rpc_config.state_override_max_storage_keys,
+			logs_journal_max_total_bytes: rpc_config.logs_journal_max_total_bytes,
 			forced_parent_hashes: None,
 			sync_service: sync_service.clone(),
 			pending_create_inherent_data_providers,

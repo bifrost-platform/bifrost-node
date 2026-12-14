@@ -1344,6 +1344,41 @@ fn instant_swap_is_opt_in_and_completes_in_one_record() {
 }
 
 #[test]
+fn instant_v2_keeps_the_slot_and_pins_each_swap_to_its_version() {
+	new_test_ext().execute_with(|| {
+		// same steps as v1 — only the metadata layout differs, so the pinned version is what
+		// tells a reader whether `partnerToken` follows `fee`
+		assert_eq!(Templates::<Test>::get(INSTANT_V2), Templates::<Test>::get(INSTANT_V1));
+		for model in [ProductModel::Multichain, ProductModel::SingleChain] {
+			assert!(!DefaultFlows::<Test>::get(model).contains_key(&FLOW_INSTANT));
+		}
+		assign_multichain();
+		assert_ok!(Registry::assign_flow(
+			RuntimeOrigin::root(),
+			PID,
+			FLOW_INSTANT,
+			Some(INSTANT_V1)
+		));
+		assert_ok!(rec(FLOW_INSTANT, key(1), 0, A, tx(1)).investor().scope(vault()).send());
+		// a live product moves to v2 by reassignment; swaps recorded before stay v1
+		assert_ok!(Registry::assign_flow(
+			RuntimeOrigin::root(),
+			PID,
+			FLOW_INSTANT,
+			Some(INSTANT_V2)
+		));
+		assert_ok!(rec(FLOW_INSTANT, key(2), 0, A, tx(2)).investor().scope(vault()).send());
+		assert_eq!(instance(FLOW_INSTANT, key(1)).template, INSTANT_V1);
+		assert_eq!(instance(FLOW_INSTANT, key(2)).template, INSTANT_V2);
+		assert_eq!(instance(FLOW_INSTANT, key(2)).status, InstanceStatus::Completed);
+		assert_eq!(
+			LatestByScope::<Test>::get((investor(), PID, FLOW_INSTANT, vault())),
+			Some(key(2))
+		);
+	});
+}
+
+#[test]
 fn cccp_settlement_waits_for_every_relayed_arrival() {
 	new_test_ext().execute_with(|| {
 		assign_multichain();

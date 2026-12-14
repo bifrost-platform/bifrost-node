@@ -83,19 +83,19 @@ pub mod v7 {
 	pub mod old {
 		use super::*;
 
-		#[derive(Clone, Encode, Decode, PartialEq, Eq, Ord, PartialOrd, RuntimeDebug)]
+		#[derive(Clone, Encode, Decode, PartialEq, Eq, Ord, PartialOrd, Debug)]
 		pub struct VaultId {
 			pub chain_id: u64,
 			pub vault_address: H160,
 		}
 
-		#[derive(Clone, Encode, Decode, PartialEq, Eq, Ord, PartialOrd, RuntimeDebug)]
+		#[derive(Clone, Encode, Decode, PartialEq, Eq, Ord, PartialOrd, Debug)]
 		pub struct AdapterKey {
 			pub address: H160,
 			pub chain_id: u64,
 		}
 
-		#[derive(Clone, Encode, Decode, PartialEq, RuntimeDebug)]
+		#[derive(Clone, Encode, Decode, PartialEq, Debug)]
 		pub struct Tranche {
 			pub tranche_type: TrancheType,
 			pub vault: VaultId,
@@ -103,7 +103,7 @@ pub mod v7 {
 			pub shares: H160,
 		}
 
-		#[derive(Clone, Encode, Decode, PartialEq, RuntimeDebug)]
+		#[derive(Clone, Encode, Decode, PartialEq, Debug)]
 		pub struct CollateralAsset {
 			pub chain_id: u64,
 			pub nft_contract: H160,
@@ -112,7 +112,7 @@ pub mod v7 {
 
 		/// `borrower` was the Hub `AccountId` — `AccountId20` on every Bifrost
 		/// runtime, so it's decoded here as the byte-identical `H160`.
-		#[derive(Clone, Encode, Decode, PartialEq, RuntimeDebug)]
+		#[derive(Clone, Encode, Decode, PartialEq, Debug)]
 		pub enum SourceType {
 			OffchainSource {
 				borrower: H160,
@@ -121,13 +121,13 @@ pub mod v7 {
 			OnchainSource,
 		}
 
-		#[derive(Clone, Encode, Decode, PartialEq, RuntimeDebug)]
+		#[derive(Clone, Encode, Decode, PartialEq, Debug)]
 		pub struct AdapterInfo {
 			pub source_type: SourceType,
 			pub weight_bps: u16,
 		}
 
-		#[derive(Clone, Encode, Decode, PartialEq, RuntimeDebug)]
+		#[derive(Clone, Encode, Decode, PartialEq, Debug)]
 		pub struct MultichainAdapterInfo {
 			pub weight_bps: u16,
 			pub adapters:
@@ -136,7 +136,7 @@ pub mod v7 {
 
 		pub type ChainTranches = BoundedVec<Tranche, ConstU32<MAX_TRANCHES_PER_CHAIN>>;
 
-		#[derive(Clone, Encode, Decode, PartialEq, RuntimeDebug)]
+		#[derive(Clone, Encode, Decode, PartialEq, Debug)]
 		pub struct MultichainProductDetails {
 			pub valuation: ValuationInfo,
 			pub tranches: BoundedBTreeMap<u64, ChainTranches, ConstU32<MAX_TRANCHE_CHAINS>>,
@@ -149,14 +149,14 @@ pub mod v7 {
 				BoundedBTreeMap<u64, H160, ConstU32<MAX_TRANCHE_MANAGERS>>,
 		}
 
-		#[derive(Clone, Encode, Decode, PartialEq, RuntimeDebug)]
+		#[derive(Clone, Encode, Decode, PartialEq, Debug)]
 		pub struct SingleChainValuationInfo {
 			pub base_asset: H160,
 			pub valuation_address: H160,
 			pub settlement_mode: SettlementMode,
 		}
 
-		#[derive(Clone, Encode, Decode, PartialEq, RuntimeDebug)]
+		#[derive(Clone, Encode, Decode, PartialEq, Debug)]
 		pub struct SingleChainProductDetails {
 			pub valuation: SingleChainValuationInfo,
 			pub chain_id: u64,
@@ -167,7 +167,7 @@ pub mod v7 {
 			pub ledger: H160,
 		}
 
-		#[derive(Clone, Encode, Decode, PartialEq, RuntimeDebug)]
+		#[derive(Clone, Encode, Decode, PartialEq, Debug)]
 		pub enum ProductDetails {
 			Multichain(MultichainProductDetails),
 			SingleChain(SingleChainProductDetails),

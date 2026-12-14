@@ -9,7 +9,7 @@ use scale_info::TypeInfo;
 
 use frame_support::traits::Currency;
 
-use sp_runtime::{PerThing, Perbill, RuntimeDebug};
+use sp_runtime::{PerThing, Perbill};
 
 use substrate_fixed::{transcendental::pow as floatpow, types::I64F64};
 
@@ -31,7 +31,7 @@ pub fn rounds_per_year<T: Config>() -> u32 {
 	Decode,
 	DecodeWithMemTracking,
 	Default,
-	RuntimeDebug,
+	Debug,
 	MaxEncodedLen,
 	TypeInfo,
 	Serialize,
@@ -108,7 +108,7 @@ pub fn round_issuance_range<T: Config>(round_inflation: Range<Perbill>) -> Range
 	Encode,
 	Decode,
 	Default,
-	RuntimeDebug,
+	Debug,
 	TypeInfo,
 	MaxEncodedLen,
 	Serialize,

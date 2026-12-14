@@ -1,6 +1,6 @@
 {
   "name": "@bifrost-platform/bifrost-node",
-  "version": "2.1.1",
+  "version": "2.2.5",
   "author": "bifrost-platform",
   "scripts": {
     "set_session_keys": "NODE_OPTIONS='--import=tsx/esm' tsx src/set_session_keys.ts",
@@ -16,21 +16,21 @@
     "url": "git+https://github.com/bifrost-platform/bifrost-node.git"
   },
   "dependencies": {
-    "@polkadot/api": "16.5.4",
-    "axios": "1.13.6",
-    "bignumber.js": "10.0.2",
-    "gauge": "5.0.1",
+    "@polkadot/api": "17.0.2",
+    "axios": "1.22.0",
+    "bignumber.js": "11.1.5",
+    "gauge": "5.0.2",
     "shelljs": "0.10.0",
     "web3": "4.16.0",
-    "yargs": "18.0.0",
-    "tsx": "4.21.0"
+    "yargs": "18.2.0",
+    "tsx": "4.23.15"
   },
   "devDependencies": {
     "@types/gauge": "5.0.4",
-    "@types/node": "25.4.0",
+    "@types/node": "26.6.11",
     "@types/yargs": "17.0.35",
     "ts-node": "10.9.2",
     "ts-node-register": "1.0.0",
-    "typescript": "5.9.3"
+    "typescript": "6.0.3"
   }
 }

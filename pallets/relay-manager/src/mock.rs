@@ -88,8 +88,6 @@ impl pallet_balances::Config for Test {
 	type WeightInfo = ();
 	type RuntimeHoldReason = ();
 	type RuntimeFreezeReason = ();
-	type FreezeIdentifier = ();
-	type MaxFreezes = ();
 	type DoneSlashHandler = ();
 }
 
@@ -291,10 +289,7 @@ impl
 		Ok(())
 	}
 
-	fn is_known_offence(
-		_offenders: &[IdentificationTuple<Test>],
-		_time_slot: &SessionIndex,
-	) -> bool {
+	fn is_known_offence(_offenders: &[IdentificationTuple<Test>], _slot: &SessionIndex) -> bool {
 		false
 	}
 }
