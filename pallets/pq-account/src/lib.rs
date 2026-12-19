@@ -28,8 +28,12 @@ extern crate alloc;
 mod crypto;
 pub mod weights;
 
+#[cfg(feature = "runtime-benchmarks")]
+mod benchmarking;
 #[cfg(test)]
 mod mock;
+#[cfg(any(test, feature = "runtime-benchmarks"))]
+pub mod testing;
 #[cfg(test)]
 mod tests;
 
@@ -301,7 +305,9 @@ pub mod pallet {
 		/// Several keys may be given (one per scheme); at least one must be Routine, and each
 		/// must carry a proof of possession.
 		#[pallet::call_index(0)]
-		#[pallet::weight(T::WeightInfo::register_pq_keys(keys.len() as u32))]
+		#[pallet::weight(
+			Pallet::<T>::register_weight(keys).saturating_add(T::WeightInfo::charge_storage())
+		)]
 		pub fn register_pq_keys(
 			origin: OriginFor<T>,
 			keys: BoundedVec<NewPqKey, MaxPqKeys>,
@@ -315,7 +321,10 @@ pub mod pallet {
 		/// signature by the account's `auth_scheme` key over
 		/// `auth_message(account, nonce, Set { scheme, role, keccak256(public) })`.
 		#[pallet::call_index(1)]
-		#[pallet::weight(T::WeightInfo::set_pq_key())]
+		#[pallet::weight(
+			T::WeightInfo::set_pq_key(slh_count([*scheme, *auth_scheme]))
+				.saturating_add(T::WeightInfo::charge_storage())
+		)]
 		pub fn set_pq_key(
 			origin: OriginFor<T>,
 			scheme: PqScheme,
@@ -324,7 +333,7 @@ pub mod pallet {
 			pop_sig: PqSignature,
 			auth_scheme: PqScheme,
 			auth_sig: PqSignature,
-		) -> DispatchResult {
+		) -> DispatchResultWithPostInfo {
 			let who = ensure_signed(origin)?;
 			let growth = Self::do_set_pq_key(
 				&who,
@@ -332,12 +341,17 @@ pub mod pallet {
 				auth_scheme,
 				&auth_sig,
 			)?;
-			Self::charge_storage(&who, growth)
+			if growth == 0 {
+				// A same-scheme replacement: nothing to charge, so refund that weight.
+				return Ok(Some(T::WeightInfo::set_pq_key(slh_count([scheme, auth_scheme]))).into());
+			}
+			Self::charge_storage(&who, growth)?;
+			Ok(().into())
 		}
 
 		/// Removes the account's key of `scheme`. The last Routine key cannot be removed.
 		#[pallet::call_index(2)]
-		#[pallet::weight(T::WeightInfo::remove_pq_key())]
+		#[pallet::weight(T::WeightInfo::remove_pq_key(slh_count([*auth_scheme])))]
 		pub fn remove_pq_key(
 			origin: OriginFor<T>,
 			scheme: PqScheme,
@@ -399,6 +413,12 @@ pub mod pallet {
 			msg.extend(nonce.encode());
 			msg.extend(action.encode());
 			msg
+		}
+
+		/// Weight of [`Self::do_register_pq_keys`] for `keys`.
+		pub fn register_weight(keys: &[NewPqKey]) -> Weight {
+			let slh = slh_count(keys.iter().map(|k| k.scheme));
+			T::WeightInfo::register_pq_keys((keys.len() as u32).saturating_sub(slh), slh)
 		}
 
 		/// The storage charge for `bytes` of growth.
@@ -570,7 +590,7 @@ pub mod pallet {
 			Ok(())
 		}
 
-		fn charge_storage(who: &T::AccountId, bytes: u64) -> DispatchResult {
+		pub(crate) fn charge_storage(who: &T::AccountId, bytes: u64) -> DispatchResult {
 			let amount = Self::storage_charge(bytes);
 			if amount.is_zero() {
 				return Ok(());
@@ -588,6 +608,12 @@ pub mod pallet {
 			Ok(())
 		}
 	}
+}
+
+/// How many of `schemes` are SLH-DSA. The weight functions take this count: one SLH-DSA verify
+/// costs several ML-DSA verifies, so a fixed worst case would overcharge ML-DSA users.
+pub fn slh_count(schemes: impl IntoIterator<Item = PqScheme>) -> u32 {
+	schemes.into_iter().filter(|s| *s == PqScheme::SlhDsaSha2_192s).count() as u32
 }
 
 /// Encoded size of a stored public key of `scheme` (compact length prefix + bytes).

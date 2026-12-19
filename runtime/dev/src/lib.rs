@@ -1697,6 +1697,7 @@ mod benches {
 		[pallet_tranche_tx_registry_v2, TrancheTxRegistryV2]
 		[pallet_tranche_custom_flows, TrancheCustomFlows]
 		[pallet_tranche_tx_registry_v3, TrancheTxRegistryV3]
+		[pallet_pq_account, PqAccount]
 	);
 }
 

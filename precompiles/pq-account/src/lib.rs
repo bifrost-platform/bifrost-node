@@ -18,8 +18,8 @@ use frame_support::{
 };
 use pallet_evm::{AddressMapping, GasWeightMapping};
 use pallet_pq_account::{
-	KeyRole, NewPqKey, Pallet as PqAccount, PqAccountInfo, PqAccountOf, PqPublicKeyOf, PqScheme,
-	WeightInfo, MAX_PQ_KEYS, MAX_PQ_PUBLIC_KEY_LEN, MAX_PQ_SIGNATURE_LEN,
+	slh_count, KeyRole, NewPqKey, Pallet as PqAccount, PqAccountInfo, PqAccountOf, PqPublicKeyOf,
+	PqScheme, WeightInfo, MAX_PQ_KEYS, MAX_PQ_PUBLIC_KEY_LEN, MAX_PQ_SIGNATURE_LEN,
 };
 use precompile_utils::prelude::*;
 use sp_core::{ConstU32, MaxEncodedLen};
@@ -47,14 +47,12 @@ where
 		handle: &mut impl PrecompileHandle,
 		keys: BoundedVec<KeyInput, ConstU32<MAX_PQ_KEYS>>,
 	) -> EvmResult {
-		let keys: Vec<KeyInput> = keys.into();
-		let weight =
-			<Runtime as pallet_pq_account::Config>::WeightInfo::register_pq_keys(keys.len() as u32);
 		let who = Self::eoa_caller(handle)?;
-		let keys = keys
+		let keys = Vec::from(keys)
 			.into_iter()
 			.map(|(scheme, role, public, pop_sig)| Self::new_key(scheme, role, public, pop_sig))
 			.collect::<EvmResult<Vec<_>>>()?;
+		let weight = PqAccount::<Runtime>::register_weight(&keys);
 		Self::execute(handle, weight, || PqAccount::<Runtime>::do_register_pq_keys(&who, keys))
 	}
 
@@ -70,10 +68,13 @@ where
 		auth_scheme: u8,
 		auth_sig: SignatureBytes,
 	) -> EvmResult {
-		let weight = <Runtime as pallet_pq_account::Config>::WeightInfo::set_pq_key();
 		let who = Self::eoa_caller(handle)?;
 		let new = Self::new_key(scheme, role, public_key, pop_sig)?;
 		let auth_scheme = Self::scheme(auth_scheme)?;
+		let weight = <Runtime as pallet_pq_account::Config>::WeightInfo::set_pq_key(slh_count([
+			new.scheme,
+			auth_scheme,
+		]));
 		Self::execute(handle, weight, || {
 			PqAccount::<Runtime>::do_set_pq_key(&who, new, auth_scheme, auth_sig.as_bytes())
 		})
@@ -86,10 +87,13 @@ where
 		auth_scheme: u8,
 		auth_sig: SignatureBytes,
 	) -> EvmResult {
-		let weight = <Runtime as pallet_pq_account::Config>::WeightInfo::remove_pq_key();
 		let who = Self::eoa_caller(handle)?;
 		let scheme = Self::scheme(scheme)?;
 		let auth_scheme = Self::scheme(auth_scheme)?;
+		let weight =
+			<Runtime as pallet_pq_account::Config>::WeightInfo::remove_pq_key(slh_count([
+				auth_scheme,
+			]));
 		Self::execute(handle, weight, || {
 			PqAccount::<Runtime>::do_remove_pq_key(&who, scheme, auth_scheme, auth_sig.as_bytes())
 				.map(|()| 0)

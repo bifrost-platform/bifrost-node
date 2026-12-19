@@ -1,8 +1,11 @@
 use crate::{
 	mock::*, AuthAction, DisabledSchemes, Error, Event, KeyRole, NewPqKey, PqAccountOf,
-	PqPublicKeyOf, PqScheme, AUTH_DOMAIN, POP_DOMAIN,
+	PqPublicKeyOf, PqScheme, WeightInfo, AUTH_DOMAIN, POP_DOMAIN,
 };
-use frame_support::{assert_noop, assert_ok, dispatch::DispatchResult};
+use frame_support::{
+	assert_noop, assert_ok,
+	dispatch::{DispatchResult, DispatchResultWithPostInfo},
+};
 use sp_core::H256;
 use sp_runtime::{DispatchError, TokenError};
 
@@ -50,7 +53,7 @@ fn set_key_with(
 	new: NewPqKey,
 	auth_scheme: PqScheme,
 	auth_sig: Vec<u8>,
-) -> DispatchResult {
+) -> DispatchResultWithPostInfo {
 	PqAccount::set_pq_key(
 		RuntimeOrigin::signed(who),
 		new.scheme,
@@ -62,13 +65,17 @@ fn set_key_with(
 	)
 }
 
-fn set_key(who: AccountId, new: NewPqKey, auth: &TestKey) -> DispatchResult {
+fn set_key(who: AccountId, new: NewPqKey, auth: &TestKey) -> DispatchResultWithPostInfo {
 	let sig = set_key_auth_sig(who, &new, auth);
 	set_key_with(who, new, auth.scheme(), sig)
 }
 
 /// `set_pq_key` with a correctly sized but unsigned `auth_sig`, for rules checked before it.
-fn set_key_unsigned(who: AccountId, new: NewPqKey, auth_scheme: PqScheme) -> DispatchResult {
+fn set_key_unsigned(
+	who: AccountId,
+	new: NewPqKey,
+	auth_scheme: PqScheme,
+) -> DispatchResultWithPostInfo {
 	set_key_with(who, new, auth_scheme, vec![0u8; auth_scheme.signature_len()])
 }
 
@@ -195,7 +202,9 @@ fn routine_key_replaces_itself_and_auth_sig_cannot_be_replayed() {
 
 		let replacement = new_key(ALICE, &new, Routine);
 		let sig = set_key_auth_sig(ALICE, &replacement, &old);
-		assert_ok!(set_key_with(ALICE, replacement.clone(), MlDsa65, sig.clone()));
+		let info = set_key_with(ALICE, replacement.clone(), MlDsa65, sig.clone()).unwrap();
+		// Nothing charged, so the charge's weight is refunded.
+		assert_eq!(info.actual_weight, Some(<() as WeightInfo>::set_pq_key(0)));
 
 		assert_eq!(PqPublicKeyOf::<Test>::get(ALICE, MlDsa65).unwrap().to_vec(), new.public());
 		assert_eq!(nonce(ALICE), 1);

@@ -240,6 +240,7 @@ std = [
 evm-tracing = ["evm-tracer"]
 runtime-wasm = []
 runtime-benchmarks = [
+	"pallet-pq-account/runtime-benchmarks",
 	"sp-runtime/runtime-benchmarks",
 	"frame-benchmarking/runtime-benchmarks",
 	"frame-support/runtime-benchmarks",
