@@ -1420,6 +1420,28 @@ impl pallet_tranche_tx_registry_v2::Config for Runtime {
 	type BenchmarkHelper = TrancheV2BenchmarkHelper;
 }
 
+/// Storage charge per byte of PQ key data: the EVM storage gas for one byte
+/// (`GasLimitStorageGrowthRatio`) at the current EVM gas price, so registering through the
+/// extrinsic costs the same storage as through the precompile.
+pub struct PqStorageFeePerByte;
+impl Get<Balance> for PqStorageFeePerByte {
+	fn get() -> Balance {
+		let (gas_price, _) = <Runtime as pallet_evm::Config>::FeeCalculator::min_gas_price();
+		gas_price
+			.saturating_mul(GasLimitStorageGrowthRatio::get().into())
+			.try_into()
+			.unwrap_or(Balance::MAX)
+	}
+}
+
+impl pallet_pq_account::Config for Runtime {
+	type Currency = Balances;
+	type OnStorageCharge = DealWithFees<Runtime>;
+	type StorageFeePerByte = PqStorageFeePerByte;
+	type GovernanceOrigin = EnsureRoot<AccountId>;
+	type WeightInfo = pallet_pq_account::weights::SubstrateWeight<Runtime>;
+}
+
 impl pallet_tranche_custom_flows::Config for Runtime {
 	// Shares one recorder identity with pallet-tranche-tx-registry.
 	type RecorderOrigin = pallet_tranche_tx_registry::EnsureTxRecorder<Runtime>;
@@ -1640,6 +1662,9 @@ mod runtime {
 
 	#[runtime::pallet_index(87)]
 	pub type TrancheTxRegistryV3 = pallet_tranche_tx_registry_v3;
+
+	#[runtime::pallet_index(88)]
+	pub type PqAccount = pallet_pq_account;
 
 	#[runtime::pallet_index(99)]
 	pub type Sudo = pallet_sudo;

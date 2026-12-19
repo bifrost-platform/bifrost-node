@@ -1,0 +1,597 @@
+#![cfg_attr(not(feature = "std"), no_std)]
+
+//! # pallet-pq-account
+//!
+//! Phase 1 of "Pluggable Post-Quantum Signatures": existing accounts keep their H160 address
+//! and register post-quantum public keys next to it while ECDSA is still safe.
+//!
+//! - An account holds at most one key per scheme ([`PqScheme`]). Each key has a role ([`KeyRole`]):
+//!   Routine keys will sign ordinary transactions (Phase 2), Recovery keys only manage keys. At
+//!   least one Routine key always remains; a Recovery key is optional.
+//! - [`Pallet::register_pq_keys`] is the only call authorized by the account's ECDSA signature
+//!   alone, and only for an account with no PQ keys yet (Legacy → Hybrid). Every later change
+//!   ([`Pallet::set_pq_key`], [`Pallet::remove_pq_key`]) also needs `auth_sig`, a signature by one
+//!   of the account's registered PQ keys over [`Pallet::auth_message`], so a stolen ECDSA key
+//!   cannot change PQ keys.
+//! - Every new key carries a proof of possession: a signature by that key over
+//!   [`Pallet::pop_message`].
+//! - Governance can turn a broken scheme off chain-wide ([`DisabledSchemes`]); its keys then cannot
+//!   authorize anything and no new key of it can be registered.
+//! - Storage is paid for in the fee, not with a deposit: the extrinsics withdraw `StorageFeePerByte
+//!   × stored-byte growth` and hand it to `OnStorageCharge`. The EVM precompile instead records the
+//!   same growth as EVM storage gas, so it calls the `do_*` functions, which do not charge.
+//!
+//! Design: "Pluggable Post-Quantum Signatures" (Phase 1).
+
+extern crate alloc;
+
+mod crypto;
+pub mod weights;
+
+#[cfg(test)]
+mod mock;
+#[cfg(test)]
+mod tests;
+
+pub use pallet::*;
+pub use weights::WeightInfo;
+
+use alloc::vec::Vec;
+use frame_support::{
+	pallet_prelude::*,
+	traits::{
+		fungible::{Balanced, Credit, Inspect},
+		tokens::{Fortitude, Precision, Preservation},
+		OnUnbalanced,
+	},
+};
+use frame_system::pallet_prelude::*;
+use parity_scale_codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
+use scale_info::TypeInfo;
+use sp_core::H256;
+use sp_runtime::{
+	traits::{Saturating, Zero},
+	SaturatedConversion,
+};
+
+/// Most keys one account can hold (at most one per scheme).
+pub const MAX_PQ_KEYS: u32 = 4;
+/// Longest public key of any supported scheme (ML-DSA-65).
+pub const MAX_PQ_PUBLIC_KEY_LEN: u32 = 1_952;
+/// Longest signature of any supported scheme (SLH-DSA-SHA2-192s).
+pub const MAX_PQ_SIGNATURE_LEN: u32 = 16_224;
+/// Most schemes governance can disable at once.
+pub const MAX_DISABLED_SCHEMES: u32 = 16;
+
+/// Domain tag of the proof-of-possession message.
+pub const POP_DOMAIN: &[u8] = b"bifrost/pq-account/pop/v1";
+/// Domain tag of the key-change authorization message.
+pub const AUTH_DOMAIN: &[u8] = b"bifrost/pq-account/auth/v1";
+
+pub type MaxPqKeys = ConstU32<MAX_PQ_KEYS>;
+pub type PqPublicKey = BoundedVec<u8, ConstU32<MAX_PQ_PUBLIC_KEY_LEN>>;
+pub type PqSignature = BoundedVec<u8, ConstU32<MAX_PQ_SIGNATURE_LEN>>;
+
+/// A post-quantum signature scheme. Codec indexes are fixed and never reused, and are also the
+/// precompile's `uint8 scheme`; index 0 is ECDSA secp256k1, which is not a PQ scheme and so does
+/// not decode here.
+#[derive(
+	Encode,
+	Decode,
+	DecodeWithMemTracking,
+	MaxEncodedLen,
+	TypeInfo,
+	Clone,
+	Copy,
+	PartialEq,
+	Eq,
+	PartialOrd,
+	Ord,
+	Debug,
+)]
+pub enum PqScheme {
+	/// ML-DSA-65 (FIPS 204, NIST category 3). Default for Routine keys.
+	#[codec(index = 1)]
+	MlDsa65,
+	/// SLH-DSA-SHA2-192s (FIPS 205, NIST category 3). Default for Recovery keys.
+	#[codec(index = 2)]
+	SlhDsaSha2_192s,
+}
+
+/// What a key is allowed to do. See the permission table in the design doc. Codec indexes are
+/// also the precompile's `uint8 role`.
+#[derive(
+	Encode,
+	Decode,
+	DecodeWithMemTracking,
+	MaxEncodedLen,
+	TypeInfo,
+	Clone,
+	Copy,
+	PartialEq,
+	Eq,
+	Debug,
+)]
+pub enum KeyRole {
+	/// Signs ordinary transactions (from Phase 2) and may manage Routine keys.
+	#[codec(index = 0)]
+	Routine,
+	/// Manages keys only; never signs ordinary transactions.
+	#[codec(index = 1)]
+	Recovery,
+}
+
+/// Which signatures each action needs. Only `Default` exists; the field is stored from the
+/// start so new rules are an enum variant, not a migration.
+#[derive(
+	Encode,
+	Decode,
+	DecodeWithMemTracking,
+	MaxEncodedLen,
+	TypeInfo,
+	Clone,
+	Copy,
+	PartialEq,
+	Eq,
+	Default,
+	Debug,
+)]
+pub enum PqPolicy {
+	#[default]
+	#[codec(index = 0)]
+	Default,
+}
+
+/// Per-account header. Gate checks read only this; public keys live in [`PqPublicKeyOf`].
+#[derive(Encode, Decode, MaxEncodedLen, TypeInfo, Clone, PartialEq, Eq, Default, Debug)]
+pub struct PqAccountInfo {
+	/// Registered keys, one per scheme.
+	pub keys: BoundedVec<(PqScheme, KeyRole), MaxPqKeys>,
+	pub policy: PqPolicy,
+	/// Set by `disable_ecdsa` (Phase 2). Always `false` in Phase 1.
+	pub ecdsa_disabled: bool,
+	/// Bumped by every key change; part of the `auth_sig` message so it cannot be replayed.
+	pub nonce: u32,
+}
+
+impl PqAccountInfo {
+	pub fn role_of(&self, scheme: PqScheme) -> Option<KeyRole> {
+		self.keys.iter().find(|(s, _)| *s == scheme).map(|(_, r)| *r)
+	}
+
+	fn has_role(&self, role: KeyRole) -> bool {
+		self.keys.iter().any(|(_, r)| *r == role)
+	}
+}
+
+/// A key to register, with its proof of possession.
+#[derive(
+	Encode, Decode, DecodeWithMemTracking, MaxEncodedLen, TypeInfo, Clone, PartialEq, Eq, Debug,
+)]
+pub struct NewPqKey {
+	pub scheme: PqScheme,
+	pub role: KeyRole,
+	pub public: PqPublicKey,
+	/// Signature by `public` over [`Pallet::pop_message`] for the registering account.
+	pub pop_sig: PqSignature,
+}
+
+/// The key change an `auth_sig` approves. SCALE-encoded at the end of [`Pallet::auth_message`].
+#[derive(Encode, Decode, TypeInfo, Clone, PartialEq, Eq, Debug)]
+pub enum AuthAction {
+	/// Add a key, or replace the key of the same scheme. `public_hash` is keccak-256 of the
+	/// new public key.
+	#[codec(index = 0)]
+	Set { scheme: PqScheme, role: KeyRole, public_hash: H256 },
+	#[codec(index = 1)]
+	Remove { scheme: PqScheme },
+}
+
+#[frame_support::pallet]
+pub mod pallet {
+	use super::*;
+
+	const STORAGE_VERSION: StorageVersion = StorageVersion::new(0);
+
+	#[pallet::pallet]
+	#[pallet::storage_version(STORAGE_VERSION)]
+	pub struct Pallet<T>(_);
+
+	pub type BalanceOf<T> =
+		<<T as Config>::Currency as Inspect<<T as frame_system::Config>::AccountId>>::Balance;
+
+	#[pallet::config]
+	pub trait Config: frame_system::Config {
+		/// Pays the storage charge of the native calls.
+		type Currency: Balanced<Self::AccountId>;
+
+		/// Receives the storage charge. Wire to the same handler as EVM fees (`DealWithFees`).
+		type OnStorageCharge: OnUnbalanced<Credit<Self::AccountId, Self::Currency>>;
+
+		/// Charge per stored byte. Wire to `GasLimitStorageGrowthRatio × EVM gas price` so the
+		/// native and EVM paths cost the same for storage.
+		type StorageFeePerByte: Get<BalanceOf<Self>>;
+
+		/// May turn schemes off and on. Wire to root.
+		type GovernanceOrigin: EnsureOrigin<Self::RuntimeOrigin>;
+
+		type WeightInfo: WeightInfo;
+	}
+
+	/// Account header (Hybrid and PQ accounts).
+	#[pallet::storage]
+	pub type PqAccountOf<T: Config> =
+		StorageMap<_, Blake2_128Concat, T::AccountId, PqAccountInfo, OptionQuery>;
+
+	/// Public keys, one per (account, scheme).
+	#[pallet::storage]
+	pub type PqPublicKeyOf<T: Config> = StorageDoubleMap<
+		_,
+		Blake2_128Concat,
+		T::AccountId,
+		Twox64Concat,
+		PqScheme,
+		PqPublicKey,
+		OptionQuery,
+	>;
+
+	/// Schemes governance turned off. Their keys authorize nothing and cannot be registered.
+	#[pallet::storage]
+	pub type DisabledSchemes<T: Config> =
+		StorageValue<_, BoundedVec<PqScheme, ConstU32<MAX_DISABLED_SCHEMES>>, ValueQuery>;
+
+	#[pallet::event]
+	#[pallet::generate_deposit(pub(crate) fn deposit_event)]
+	pub enum Event<T: Config> {
+		/// A key was added, or replaced the account's key of the same scheme.
+		PqKeySet {
+			account: T::AccountId,
+			scheme: PqScheme,
+			role: KeyRole,
+		},
+		PqKeyRemoved {
+			account: T::AccountId,
+			scheme: PqScheme,
+		},
+		SchemeStatusChanged {
+			scheme: PqScheme,
+			enabled: bool,
+		},
+	}
+
+	#[pallet::error]
+	pub enum Error<T> {
+		/// The account already has PQ keys; change them with `set_pq_key`.
+		AlreadyRegistered,
+		/// The account has no PQ keys; register them with `register_pq_keys`.
+		NotRegistered,
+		/// No keys were given.
+		NoKeys,
+		/// More keys than `MAX_PQ_KEYS`.
+		TooManyKeys,
+		/// Two keys of the same scheme.
+		DuplicateScheme,
+		/// The account would be left without a Routine key.
+		NoRoutineKey,
+		/// The scheme is in `DisabledSchemes`.
+		SchemeDisabled,
+		/// The public key length does not match the scheme.
+		BadPublicKeyLength,
+		/// The signature length does not match the scheme.
+		BadSignatureLength,
+		/// The proof of possession does not verify under the new key.
+		InvalidProofOfPossession,
+		/// The account has no key of `auth_scheme`.
+		AuthKeyNotRegistered,
+		/// `auth_sig` does not verify (wrong key, wrong action or a used nonce).
+		InvalidAuthSignature,
+		/// The change touches a Recovery key, so it needs a Recovery key's `auth_sig`.
+		RecoveryKeyRequired,
+		/// The account has no key of this scheme.
+		KeyNotFound,
+		/// The account's key-change nonce is exhausted.
+		NonceOverflow,
+		/// `DisabledSchemes` is full.
+		TooManyDisabledSchemes,
+	}
+
+	#[pallet::call]
+	impl<T: Config> Pallet<T> {
+		/// Registers the first PQ keys of a Legacy account, authorized by its ECDSA signature.
+		/// Several keys may be given (one per scheme); at least one must be Routine, and each
+		/// must carry a proof of possession.
+		#[pallet::call_index(0)]
+		#[pallet::weight(T::WeightInfo::register_pq_keys(keys.len() as u32))]
+		pub fn register_pq_keys(
+			origin: OriginFor<T>,
+			keys: BoundedVec<NewPqKey, MaxPqKeys>,
+		) -> DispatchResult {
+			let who = ensure_signed(origin)?;
+			let growth = Self::do_register_pq_keys(&who, keys.into_inner())?;
+			Self::charge_storage(&who, growth)
+		}
+
+		/// Adds a key, or replaces the account's key of the same scheme. `auth_sig` is a
+		/// signature by the account's `auth_scheme` key over
+		/// `auth_message(account, nonce, Set { scheme, role, keccak256(public) })`.
+		#[pallet::call_index(1)]
+		#[pallet::weight(T::WeightInfo::set_pq_key())]
+		pub fn set_pq_key(
+			origin: OriginFor<T>,
+			scheme: PqScheme,
+			role: KeyRole,
+			public: PqPublicKey,
+			pop_sig: PqSignature,
+			auth_scheme: PqScheme,
+			auth_sig: PqSignature,
+		) -> DispatchResult {
+			let who = ensure_signed(origin)?;
+			let growth = Self::do_set_pq_key(
+				&who,
+				NewPqKey { scheme, role, public, pop_sig },
+				auth_scheme,
+				&auth_sig,
+			)?;
+			Self::charge_storage(&who, growth)
+		}
+
+		/// Removes the account's key of `scheme`. The last Routine key cannot be removed.
+		#[pallet::call_index(2)]
+		#[pallet::weight(T::WeightInfo::remove_pq_key())]
+		pub fn remove_pq_key(
+			origin: OriginFor<T>,
+			scheme: PqScheme,
+			auth_scheme: PqScheme,
+			auth_sig: PqSignature,
+		) -> DispatchResult {
+			let who = ensure_signed(origin)?;
+			Self::do_remove_pq_key(&who, scheme, auth_scheme, &auth_sig)
+		}
+
+		/// Turns a scheme off chain-wide (`enabled = false`) or back on.
+		#[pallet::call_index(3)]
+		#[pallet::weight(T::WeightInfo::set_scheme_status())]
+		pub fn set_scheme_status(
+			origin: OriginFor<T>,
+			scheme: PqScheme,
+			enabled: bool,
+		) -> DispatchResult {
+			T::GovernanceOrigin::ensure_origin(origin)?;
+			let changed = DisabledSchemes::<T>::try_mutate(|disabled| -> Result<bool, Error<T>> {
+				let pos = disabled.iter().position(|s| *s == scheme);
+				Ok(match (enabled, pos) {
+					(true, Some(i)) => {
+						disabled.remove(i);
+						true
+					},
+					(false, None) => {
+						disabled
+							.try_push(scheme)
+							.map_err(|_| Error::<T>::TooManyDisabledSchemes)?;
+						true
+					},
+					_ => false,
+				})
+			})?;
+			if changed {
+				Self::deposit_event(Event::SchemeStatusChanged { scheme, enabled });
+			}
+			Ok(())
+		}
+	}
+
+	impl<T: Config> Pallet<T> {
+		/// Message every new key signs to prove possession:
+		/// `POP_DOMAIN ‖ genesis_hash ‖ account`.
+		pub fn pop_message(who: &T::AccountId) -> Vec<u8> {
+			let mut msg = POP_DOMAIN.to_vec();
+			msg.extend(Self::genesis_hash().encode());
+			msg.extend(who.encode());
+			msg
+		}
+
+		/// Message an authorized key signs to approve a key change:
+		/// `AUTH_DOMAIN ‖ genesis_hash ‖ account ‖ nonce (u32 LE) ‖ SCALE(action)`.
+		pub fn auth_message(who: &T::AccountId, nonce: u32, action: &AuthAction) -> Vec<u8> {
+			let mut msg = AUTH_DOMAIN.to_vec();
+			msg.extend(Self::genesis_hash().encode());
+			msg.extend(who.encode());
+			msg.extend(nonce.encode());
+			msg.extend(action.encode());
+			msg
+		}
+
+		/// The storage charge for `bytes` of growth.
+		pub fn storage_charge(bytes: u64) -> BalanceOf<T> {
+			T::StorageFeePerByte::get().saturating_mul(bytes.saturated_into())
+		}
+
+		/// [`Self::register_pq_keys`] without the storage charge. Returns the stored-byte growth.
+		pub fn do_register_pq_keys(
+			who: &T::AccountId,
+			keys: Vec<NewPqKey>,
+		) -> Result<u64, DispatchError> {
+			ensure!(!PqAccountOf::<T>::contains_key(who), Error::<T>::AlreadyRegistered);
+			ensure!(!keys.is_empty(), Error::<T>::NoKeys);
+			ensure!(keys.iter().any(|k| k.role == KeyRole::Routine), Error::<T>::NoRoutineKey);
+
+			// Cheap checks for every key before any signature is verified.
+			let disabled = DisabledSchemes::<T>::get();
+			let mut header = PqAccountInfo::default();
+			for key in &keys {
+				ensure!(header.role_of(key.scheme).is_none(), Error::<T>::DuplicateScheme);
+				Self::check_new_key_shape(key, &disabled)?;
+				header
+					.keys
+					.try_push((key.scheme, key.role))
+					.map_err(|_| Error::<T>::TooManyKeys)?;
+			}
+			let pop = Self::pop_message(who);
+			for key in &keys {
+				ensure!(
+					key.scheme.verify(&key.public, &pop, &key.pop_sig),
+					Error::<T>::InvalidProofOfPossession
+				);
+			}
+
+			let mut growth = header.encoded_size();
+			PqAccountOf::<T>::insert(who, header);
+			for key in keys {
+				growth += key.public.encoded_size();
+				PqPublicKeyOf::<T>::insert(who, key.scheme, key.public);
+				Self::deposit_event(Event::PqKeySet {
+					account: who.clone(),
+					scheme: key.scheme,
+					role: key.role,
+				});
+			}
+			Ok(growth as u64)
+		}
+
+		/// [`Self::set_pq_key`] without the storage charge. Returns the stored-byte growth.
+		pub fn do_set_pq_key(
+			who: &T::AccountId,
+			new: NewPqKey,
+			auth_scheme: PqScheme,
+			auth_sig: &[u8],
+		) -> Result<u64, DispatchError> {
+			let mut header = PqAccountOf::<T>::get(who).ok_or(Error::<T>::NotRegistered)?;
+			let auth_role = header.role_of(auth_scheme).ok_or(Error::<T>::AuthKeyNotRegistered)?;
+			let old_role = header.role_of(new.scheme);
+
+			// A Recovery key may be added by a Routine key only while the account has none.
+			let touches_recovery = old_role == Some(KeyRole::Recovery) ||
+				(new.role == KeyRole::Recovery && header.has_role(KeyRole::Recovery));
+			ensure!(
+				!touches_recovery || auth_role == KeyRole::Recovery,
+				Error::<T>::RecoveryKeyRequired
+			);
+
+			let before =
+				header.encoded_size() + old_role.map_or(0, |_| encoded_public_key_size(new.scheme));
+			match header.keys.iter_mut().find(|(s, _)| *s == new.scheme) {
+				Some(entry) => entry.1 = new.role,
+				None => header
+					.keys
+					.try_push((new.scheme, new.role))
+					.map_err(|_| Error::<T>::TooManyKeys)?,
+			}
+			ensure!(header.has_role(KeyRole::Routine), Error::<T>::NoRoutineKey);
+
+			let disabled = DisabledSchemes::<T>::get();
+			Self::check_auth_shape(auth_scheme, auth_sig, &disabled)?;
+			Self::check_new_key_shape(&new, &disabled)?;
+
+			let action = AuthAction::Set {
+				scheme: new.scheme,
+				role: new.role,
+				public_hash: H256(sp_io::hashing::keccak_256(&new.public)),
+			};
+			Self::verify_auth(who, &header, auth_scheme, auth_sig, &action)?;
+			ensure!(
+				new.scheme.verify(&new.public, &Self::pop_message(who), &new.pop_sig),
+				Error::<T>::InvalidProofOfPossession
+			);
+
+			header.nonce = header.nonce.checked_add(1).ok_or(Error::<T>::NonceOverflow)?;
+			let after = header.encoded_size() + new.public.encoded_size();
+			PqAccountOf::<T>::insert(who, header);
+			PqPublicKeyOf::<T>::insert(who, new.scheme, new.public);
+			Self::deposit_event(Event::PqKeySet {
+				account: who.clone(),
+				scheme: new.scheme,
+				role: new.role,
+			});
+			Ok(after.saturating_sub(before) as u64)
+		}
+
+		/// [`Self::remove_pq_key`]. Removal never grows storage, so there is nothing to charge.
+		pub fn do_remove_pq_key(
+			who: &T::AccountId,
+			scheme: PqScheme,
+			auth_scheme: PqScheme,
+			auth_sig: &[u8],
+		) -> DispatchResult {
+			let mut header = PqAccountOf::<T>::get(who).ok_or(Error::<T>::NotRegistered)?;
+			let auth_role = header.role_of(auth_scheme).ok_or(Error::<T>::AuthKeyNotRegistered)?;
+			let old_role = header.role_of(scheme).ok_or(Error::<T>::KeyNotFound)?;
+			ensure!(
+				old_role != KeyRole::Recovery || auth_role == KeyRole::Recovery,
+				Error::<T>::RecoveryKeyRequired
+			);
+			header.keys.retain(|(s, _)| *s != scheme);
+			ensure!(header.has_role(KeyRole::Routine), Error::<T>::NoRoutineKey);
+
+			Self::check_auth_shape(auth_scheme, auth_sig, &DisabledSchemes::<T>::get())?;
+			Self::verify_auth(who, &header, auth_scheme, auth_sig, &AuthAction::Remove { scheme })?;
+
+			header.nonce = header.nonce.checked_add(1).ok_or(Error::<T>::NonceOverflow)?;
+			PqAccountOf::<T>::insert(who, header);
+			PqPublicKeyOf::<T>::remove(who, scheme);
+			Self::deposit_event(Event::PqKeyRemoved { account: who.clone(), scheme });
+			Ok(())
+		}
+
+		fn genesis_hash() -> T::Hash {
+			frame_system::Pallet::<T>::block_hash(BlockNumberFor::<T>::zero())
+		}
+
+		fn check_new_key_shape(key: &NewPqKey, disabled: &[PqScheme]) -> DispatchResult {
+			ensure!(!disabled.contains(&key.scheme), Error::<T>::SchemeDisabled);
+			ensure!(
+				key.public.len() == key.scheme.public_key_len(),
+				Error::<T>::BadPublicKeyLength
+			);
+			ensure!(
+				key.pop_sig.len() == key.scheme.signature_len(),
+				Error::<T>::BadSignatureLength
+			);
+			Ok(())
+		}
+
+		fn check_auth_shape(scheme: PqScheme, sig: &[u8], disabled: &[PqScheme]) -> DispatchResult {
+			ensure!(!disabled.contains(&scheme), Error::<T>::SchemeDisabled);
+			ensure!(sig.len() == scheme.signature_len(), Error::<T>::BadSignatureLength);
+			Ok(())
+		}
+
+		/// `header` may already hold the pending change; only its `nonce` is read here.
+		fn verify_auth(
+			who: &T::AccountId,
+			header: &PqAccountInfo,
+			auth_scheme: PqScheme,
+			auth_sig: &[u8],
+			action: &AuthAction,
+		) -> DispatchResult {
+			let public = PqPublicKeyOf::<T>::get(who, auth_scheme)
+				.ok_or(Error::<T>::AuthKeyNotRegistered)?;
+			let msg = Self::auth_message(who, header.nonce, action);
+			ensure!(auth_scheme.verify(&public, &msg, auth_sig), Error::<T>::InvalidAuthSignature);
+			Ok(())
+		}
+
+		fn charge_storage(who: &T::AccountId, bytes: u64) -> DispatchResult {
+			let amount = Self::storage_charge(bytes);
+			if amount.is_zero() {
+				return Ok(());
+			}
+			let credit = T::Currency::withdraw(
+				who,
+				amount,
+				Precision::Exact,
+				Preservation::Preserve,
+				Fortitude::Polite,
+			)?;
+			// `on_unbalanceds`, as transaction-payment calls it: the runtime's `DealWithFees`
+			// implements only that, so `on_unbalanced` would drop (burn) the whole charge.
+			T::OnStorageCharge::on_unbalanceds(core::iter::once(credit));
+			Ok(())
+		}
+	}
+}
+
+/// Encoded size of a stored public key of `scheme` (compact length prefix + bytes).
+fn encoded_public_key_size(scheme: PqScheme) -> usize {
+	let len = scheme.public_key_len();
+	parity_scale_codec::Compact(len as u32).encoded_size() + len
+}

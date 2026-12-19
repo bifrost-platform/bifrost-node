@@ -14,6 +14,7 @@ use precompile_btc_registration_pool::BtcRegistrationPoolPrecompile;
 use precompile_btc_socket_queue::BtcSocketQueuePrecompile;
 use precompile_collective::CollectivePrecompile;
 use precompile_governance::GovernancePrecompile;
+use precompile_pq_account::PqAccountPrecompile;
 use precompile_relay_manager::RelayManagerPrecompile;
 use precompile_svm_pda::SvmPdaPrecompile;
 use precompile_tranche_custom_flows::{
@@ -79,6 +80,9 @@ pub type BifrostPrecompilesAt<R> = (
 	// Solana PDA derivation (Agave `find_program_address`) at 0x0900 — a stateless view the hub
 	// uses to predict a Solana spoke's accounts at product creation.
 	PrecompileAt<AddressU64<2304>, SvmPdaPrecompile, BifrostPrecompilesChecks>,
+	// Post-quantum account keys at 0x0A00. No checks: EOA only (the precompile also requires
+	// msg.sender == tx.origin), since a contract cannot hold PQ keys.
+	PrecompileAt<AddressU64<2560>, PqAccountPrecompile<R>, ()>,
 	PrecompileAt<AddressU64<8192>, RelayManagerPrecompile<R>, BifrostPrecompilesChecks>,
 	// Bifrost Transaction Payment Precompile at 0x0810 (2064)
 	PrecompileAt<

@@ -1,0 +1,44 @@
+[package]
+name = "pallet-pq-account"
+version = "1.0.0"
+description = "Registers post-quantum public keys (ML-DSA-65, SLH-DSA-SHA2-192s) for existing H160 accounts, one key per scheme, with Routine and Recovery roles."
+authors = { workspace = true }
+homepage = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+
+[dependencies]
+# Substrate
+scale-info = { workspace = true }
+parity-scale-codec = { workspace = true }
+frame-support = { workspace = true }
+frame-system = { workspace = true }
+sp-runtime = { workspace = true }
+sp-core = { workspace = true }
+sp-io = { workspace = true }
+
+# Post-quantum verification
+ml-dsa = { workspace = true }
+slh-dsa = { workspace = true }
+
+[dev-dependencies]
+pallet-balances = { workspace = true, features = ["std"] }
+
+[features]
+default = ["std"]
+std = [
+	"scale-info/std",
+	"parity-scale-codec/std",
+	"frame-support/std",
+	"frame-system/std",
+	"sp-runtime/std",
+	"sp-core/std",
+	"sp-io/std",
+]
+try-runtime = ["frame-support/try-runtime"]
+runtime-benchmarks = [
+	"frame-support/runtime-benchmarks",
+	"frame-system/runtime-benchmarks",
+	"sp-runtime/runtime-benchmarks",
+]

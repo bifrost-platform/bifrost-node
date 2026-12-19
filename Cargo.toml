@@ -25,6 +25,7 @@ members = [
 	"pallets/oracle-registry",
 	"pallets/cccp-relay-queue",
 	"pallets/permissioned-authority",
+	"pallets/pq-account",
 	"pallets/omnifi/tranche-system",
 	"pallets/omnifi/tranche-custom-flows",
 	"pallets/omnifi/tranche-permissions",
@@ -53,6 +54,7 @@ members = [
 	"precompiles/omnifi/v2/tranche-tx-registry",
 	"precompiles/omnifi/v3/tranche-tx-registry",
 	"precompiles/svm-pda",
+	"precompiles/pq-account",
 	"primitives/core",
 	"primitives/bfc-staking",
 	"primitives/btc-relay",
@@ -105,6 +107,10 @@ miniscript = { version = "12.3.1", default-features = false, features = [
 ethabi-decode = { version = "2.0.0", default-features = false }
 hex-literal = "0.4.1"
 curve25519-dalek = { version = "4.1.3", default-features = false }
+# Post-quantum signature verification (pallet-pq-account). Pinned to exact versions: neither
+# crate has had an independent audit, so upgrades are reviewed by hand.
+ml-dsa = { version = "=0.1.3", default-features = false }
+slh-dsa = { version = "=0.2.0", default-features = false }
 serde_json = "1.0"
 futures = "0.3.31"
 tokio = "1.45.0"
@@ -152,6 +158,7 @@ pallet-bifrost-evm-tx-payment = { default-features = false, path = "pallets/bifr
 pallet-oracle-registry = { default-features = false, path = "pallets/oracle-registry" }
 pallet-cccp-relay-queue = { default-features = false, path = "pallets/cccp-relay-queue" }
 pallet-permissioned-authority = { default-features = false, path = "pallets/permissioned-authority" }
+pallet-pq-account = { default-features = false, path = "pallets/pq-account" }
 
 # OmniFi tranche-system Pallets
 pallet-tranche-system = { default-features = false, path = "pallets/omnifi/tranche-system" }
@@ -185,6 +192,7 @@ precompile-btc-socket-queue = { default-features = false, path = "precompiles/bt
 precompile-blaze = { default-features = false, path = "precompiles/blaze" }
 precompile-bifrost-evm-tx-payment = { default-features = false, path = "precompiles/bifrost-evm-tx-payment" }
 precompile-permissioned-authority = { default-features = false, path = "precompiles/permissioned-authority" }
+precompile-pq-account = { default-features = false, path = "precompiles/pq-account" }
 
 # OmniFi tranche-system Precompiles
 precompile-tranche-system = { default-features = false, path = "precompiles/omnifi/tranche-system" }

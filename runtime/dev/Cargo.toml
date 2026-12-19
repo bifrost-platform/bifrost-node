@@ -103,6 +103,7 @@ pallet-tranche-tx-registry = { workspace = true }
 pallet-tranche-tx-registry-v2 = { workspace = true }
 pallet-tranche-custom-flows = { workspace = true }
 pallet-tranche-tx-registry-v3 = { workspace = true }
+pallet-pq-account = { workspace = true }
 
 # Precompiled Contracts
 pallet-evm-precompile-simple = { workspace = true }
@@ -129,6 +130,7 @@ precompile-tranche-tx-registry-v2 = { workspace = true }
 precompile-tranche-custom-flows = { workspace = true }
 precompile-tranche-tx-registry-v3 = { workspace = true }
 precompile-svm-pda = { workspace = true }
+precompile-pq-account = { workspace = true }
 
 [build-dependencies]
 substrate-wasm-builder = { workspace = true, optional = true }
@@ -181,6 +183,7 @@ std = [
 	"pallet-tranche-tx-registry-v2/std",
 	"pallet-tranche-custom-flows/std",
 	"pallet-tranche-tx-registry-v3/std",
+	"pallet-pq-account/std",
 	"pallet-im-online/std",
 	"pallet-offences/std",
 	"pallet-identity/std",
@@ -230,6 +233,7 @@ std = [
 	"precompile-tranche-custom-flows/std",
 	"precompile-tranche-tx-registry-v3/std",
 	"precompile-svm-pda/std",
+	"precompile-pq-account/std",
 	"substrate-wasm-builder",
 	"pallet-migrations/std",
 ]
