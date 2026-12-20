@@ -116,9 +116,35 @@ pub type TxExtension = (
 	frame_system::WeightReclaim<Runtime>,
 );
 
+/// The pipeline of PQ-signed transactions: extrinsic v5 general transactions with extension
+/// version 1. `VerifyPqSignature` comes first and sets the signed origin; the rest is
+/// `TxExtension` without `AuthorizeCall`, which serves unsigned general transactions.
+pub type TxExtensionV1 = sp_runtime::traits::PipelineAtVers<
+	1,
+	(
+		pallet_pq_account::VerifyPqSignature<Runtime>,
+		bifrost_common_runtime::extensions::CheckBlockedOrigin<Runtime, RuntimeCall>,
+		frame_system::CheckNonZeroSender<Runtime>,
+		frame_system::CheckSpecVersion<Runtime>,
+		frame_system::CheckTxVersion<Runtime>,
+		frame_system::CheckGenesis<Runtime>,
+		frame_system::CheckEra<Runtime>,
+		frame_system::CheckNonce<Runtime>,
+		frame_system::CheckWeight<Runtime>,
+		pallet_transaction_payment::ChargeTransactionPayment<Runtime>,
+		frame_metadata_hash_extension::CheckMetadataHash<Runtime>,
+		frame_system::WeightReclaim<Runtime>,
+	),
+>;
+
 /// Unchecked extrinsic type as expected by this runtime.
-pub type UncheckedExtrinsic =
-	fp_self_contained::UncheckedExtrinsic<Address, RuntimeCall, Signature, TxExtension>;
+pub type UncheckedExtrinsic = fp_self_contained::UncheckedExtrinsic<
+	Address,
+	RuntimeCall,
+	Signature,
+	TxExtension,
+	TxExtensionV1,
+>;
 
 /// All migrations executed on runtime upgrade as a nested tuple of types implementing
 /// `OnRuntimeUpgrade`.

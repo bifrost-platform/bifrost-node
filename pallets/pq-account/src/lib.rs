@@ -21,11 +21,22 @@
 //!   × stored-byte growth` and hand it to `OnStorageCharge`. The EVM precompile instead records the
 //!   same growth as EVM storage gas, so it calls the `do_*` functions, which do not charge.
 //!
-//! Design: "Pluggable Post-Quantum Signatures" (Phase 1).
+//! Phase 2 lets a Routine key sign transactions:
+//!
+//! - [`VerifyPqSignature`] is the first extension of a separate transaction extension pipeline
+//!   (version 1, extrinsic v5 general transactions). It verifies the PQ signature and makes the
+//!   account the signed origin, so any call can be sent; existing ECDSA (v4 signed) transactions
+//!   are unchanged.
+//! - [`Pallet::evm_call`] and [`Pallet::evm_create`] run the EVM from the signer's address, so a
+//!   PQ-signed transaction can use contracts until Ethereum has a PQ transaction type. They serve
+//!   only accounts with PQ keys, as their EVM calls are not visible to the Ethereum RPC.
+//!
+//! Design: "Pluggable Post-Quantum Signatures" (Phases 1 and 2).
 
 extern crate alloc;
 
 mod crypto;
+mod extension;
 pub mod weights;
 
 #[cfg(feature = "runtime-benchmarks")]
@@ -37,11 +48,13 @@ pub mod testing;
 #[cfg(test)]
 mod tests;
 
+pub use extension::VerifyPqSignature;
 pub use pallet::*;
 pub use weights::WeightInfo;
 
 use alloc::vec::Vec;
 use frame_support::{
+	dispatch::{Pays, PostDispatchInfo},
 	pallet_prelude::*,
 	traits::{
 		fungible::{Balanced, Credit, Inspect},
@@ -50,12 +63,13 @@ use frame_support::{
 	},
 };
 use frame_system::pallet_prelude::*;
+use pallet_evm::{ExecutionInfo, ExitReason, GasWeightMapping, Runner, RunnerError};
 use parity_scale_codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
 use scale_info::TypeInfo;
-use sp_core::H256;
+use sp_core::{H160, H256, U256};
 use sp_runtime::{
-	traits::{Saturating, Zero},
-	SaturatedConversion,
+	traits::{Saturating, UniqueSaturatedInto, Zero},
+	DispatchErrorWithPostInfo, SaturatedConversion,
 };
 
 /// Most keys one account can hold (at most one per scheme).
@@ -71,6 +85,8 @@ pub const MAX_DISABLED_SCHEMES: u32 = 16;
 pub const POP_DOMAIN: &[u8] = b"bifrost/pq-account/pop/v1";
 /// Domain tag of the key-change authorization message.
 pub const AUTH_DOMAIN: &[u8] = b"bifrost/pq-account/auth/v1";
+/// Domain tag of the transaction message a Routine key signs.
+pub const TX_DOMAIN: &[u8] = b"bifrost/pq-account/tx/v1";
 
 pub type MaxPqKeys = ConstU32<MAX_PQ_KEYS>;
 pub type PqPublicKey = BoundedVec<u8, ConstU32<MAX_PQ_PUBLIC_KEY_LEN>>;
@@ -204,13 +220,14 @@ pub mod pallet {
 	pub type BalanceOf<T> =
 		<<T as Config>::Currency as Inspect<<T as frame_system::Config>::AccountId>>::Balance;
 
+	/// `pallet_evm` and an `AccountId` that is its address serve `evm_call` and `evm_create`.
 	#[pallet::config]
-	pub trait Config: frame_system::Config {
+	pub trait Config: frame_system::Config<AccountId: Into<H160>> + pallet_evm::Config {
 		/// Pays the storage charge of the native calls.
 		type Currency: Balanced<Self::AccountId>;
 
 		/// Receives the storage charge. Wire to the same handler as EVM fees (`DealWithFees`).
-		type OnStorageCharge: OnUnbalanced<Credit<Self::AccountId, Self::Currency>>;
+		type OnStorageCharge: OnUnbalanced<Credit<Self::AccountId, <Self as Config>::Currency>>;
 
 		/// Charge per stored byte. Wire to `GasLimitStorageGrowthRatio × EVM gas price` so the
 		/// native and EVM paths cost the same for storage.
@@ -257,6 +274,19 @@ pub mod pallet {
 			account: T::AccountId,
 			scheme: PqScheme,
 		},
+		/// `evm_call` ran. `succeeded` is false when the EVM reverted or failed; gas is still
+		/// charged.
+		EvmCalled {
+			account: T::AccountId,
+			target: H160,
+			succeeded: bool,
+		},
+		/// `evm_create` ran. `address` is the contract's address, also when creation failed.
+		EvmCreated {
+			account: T::AccountId,
+			address: H160,
+			succeeded: bool,
+		},
 		SchemeStatusChanged {
 			scheme: PqScheme,
 			enabled: bool,
@@ -297,6 +327,8 @@ pub mod pallet {
 		NonceOverflow,
 		/// `DisabledSchemes` is full.
 		TooManyDisabledSchemes,
+		/// Only an account with PQ keys may call the EVM through `evm_call` and `evm_create`.
+		NotPqAccount,
 	}
 
 	#[pallet::call]
@@ -306,7 +338,7 @@ pub mod pallet {
 		/// must carry a proof of possession.
 		#[pallet::call_index(0)]
 		#[pallet::weight(
-			Pallet::<T>::register_weight(keys).saturating_add(T::WeightInfo::charge_storage())
+			Pallet::<T>::register_weight(keys).saturating_add(<T as Config>::WeightInfo::charge_storage())
 		)]
 		pub fn register_pq_keys(
 			origin: OriginFor<T>,
@@ -322,8 +354,8 @@ pub mod pallet {
 		/// `auth_message(account, nonce, Set { scheme, role, keccak256(public) })`.
 		#[pallet::call_index(1)]
 		#[pallet::weight(
-			T::WeightInfo::set_pq_key(slh_count([*scheme, *auth_scheme]))
-				.saturating_add(T::WeightInfo::charge_storage())
+			<T as Config>::WeightInfo::set_pq_key(slh_count([*scheme, *auth_scheme]))
+				.saturating_add(<T as Config>::WeightInfo::charge_storage())
 		)]
 		pub fn set_pq_key(
 			origin: OriginFor<T>,
@@ -343,7 +375,11 @@ pub mod pallet {
 			)?;
 			if growth == 0 {
 				// A same-scheme replacement: nothing to charge, so refund that weight.
-				return Ok(Some(T::WeightInfo::set_pq_key(slh_count([scheme, auth_scheme]))).into());
+				return Ok(Some(<T as Config>::WeightInfo::set_pq_key(slh_count([
+					scheme,
+					auth_scheme,
+				])))
+				.into());
 			}
 			Self::charge_storage(&who, growth)?;
 			Ok(().into())
@@ -351,7 +387,7 @@ pub mod pallet {
 
 		/// Removes the account's key of `scheme`. The last Routine key cannot be removed.
 		#[pallet::call_index(2)]
-		#[pallet::weight(T::WeightInfo::remove_pq_key(slh_count([*auth_scheme])))]
+		#[pallet::weight(<T as Config>::WeightInfo::remove_pq_key(slh_count([*auth_scheme])))]
 		pub fn remove_pq_key(
 			origin: OriginFor<T>,
 			scheme: PqScheme,
@@ -364,7 +400,7 @@ pub mod pallet {
 
 		/// Turns a scheme off chain-wide (`enabled = false`) or back on.
 		#[pallet::call_index(3)]
-		#[pallet::weight(T::WeightInfo::set_scheme_status())]
+		#[pallet::weight(<T as Config>::WeightInfo::set_scheme_status())]
 		pub fn set_scheme_status(
 			origin: OriginFor<T>,
 			scheme: PqScheme,
@@ -392,6 +428,87 @@ pub mod pallet {
 			}
 			Ok(())
 		}
+
+		/// Calls `target` in the EVM from the signer's address, as an Ethereum transaction
+		/// would: the EVM charges `gas_limit × gas price` up front and refunds the unused gas.
+		/// The extrinsic still pays its own length and weight fee. It is not visible to the
+		/// Ethereum RPC, so only an account with PQ keys may use it; others send Ethereum
+		/// transactions.
+		///
+		/// It uses two account nonces: the extrinsic's (`CheckNonce`) and the EVM's.
+		#[pallet::call_index(4)]
+		#[pallet::weight(Pallet::<T>::evm_weight(*gas_limit))]
+		pub fn evm_call(
+			origin: OriginFor<T>,
+			target: H160,
+			input: Vec<u8>,
+			value: U256,
+			gas_limit: u64,
+			max_fee_per_gas: U256,
+			max_priority_fee_per_gas: Option<U256>,
+			access_list: Vec<(H160, Vec<H256>)>,
+		) -> DispatchResultWithPostInfo {
+			let who = ensure_signed(origin)?;
+			Self::ensure_pq_account(&who)?;
+			let result = <T as pallet_evm::Config>::Runner::call(
+				who.clone().into(),
+				target,
+				input,
+				value,
+				gas_limit,
+				Some(max_fee_per_gas),
+				max_priority_fee_per_gas,
+				None,
+				access_list,
+				Vec::new(),
+				true,
+				true,
+				None,
+				None,
+				None,
+				<T as pallet_evm::Config>::config(),
+			);
+			let (succeeded, _, post_info) = Self::evm_outcome(result)?;
+			Self::deposit_event(Event::EvmCalled { account: who, target, succeeded });
+			Ok(post_info)
+		}
+
+		/// Creates a contract from `init` in the EVM from the signer's address, as an Ethereum
+		/// transaction would. Fees and nonces as in [`Self::evm_call`]; the address derives from
+		/// the account's nonce after `CheckNonce`, and is in [`Event::EvmCreated`].
+		#[pallet::call_index(5)]
+		#[pallet::weight(Pallet::<T>::evm_weight(*gas_limit))]
+		pub fn evm_create(
+			origin: OriginFor<T>,
+			init: Vec<u8>,
+			value: U256,
+			gas_limit: u64,
+			max_fee_per_gas: U256,
+			max_priority_fee_per_gas: Option<U256>,
+			access_list: Vec<(H160, Vec<H256>)>,
+		) -> DispatchResultWithPostInfo {
+			let who = ensure_signed(origin)?;
+			Self::ensure_pq_account(&who)?;
+			let result = <T as pallet_evm::Config>::Runner::create(
+				who.clone().into(),
+				init,
+				value,
+				gas_limit,
+				Some(max_fee_per_gas),
+				max_priority_fee_per_gas,
+				None,
+				access_list,
+				Vec::new(),
+				true,
+				true,
+				None,
+				None,
+				<T as pallet_evm::Config>::config(),
+			);
+			let (succeeded, address, post_info) = Self::evm_outcome(result)?;
+			Self::deposit_event(Event::EvmCreated { account: who, address, succeeded });
+			Ok(post_info)
+		}
 	}
 
 	impl<T: Config> Pallet<T> {
@@ -415,10 +532,56 @@ pub mod pallet {
 			msg
 		}
 
+		/// Message a Routine key signs to authorize a transaction:
+		/// `TX_DOMAIN ‖ account ‖ implication_hash`. `implication_hash` is blake2-256 of what the
+		/// extensions after [`VerifyPqSignature`] sign over: the extension version, the call and
+		/// those extensions' data (genesis hash, spec version, era, nonce, tip, …).
+		pub fn tx_message(who: &T::AccountId, implication_hash: &[u8; 32]) -> Vec<u8> {
+			let mut msg = TX_DOMAIN.to_vec();
+			msg.extend(who.encode());
+			msg.extend(implication_hash);
+			msg
+		}
+
+		/// Checks a PQ transaction signature by `who`'s key of `scheme`. A Recovery key may
+		/// only sign key management (`manages_keys`). The checks before the verify are cheap
+		/// and cover an unregistered or unfunded sender, so it cannot make the node verify.
+		pub fn authorize_tx(
+			who: &T::AccountId,
+			scheme: PqScheme,
+			sig: &[u8],
+			implication_hash: &[u8; 32],
+			manages_keys: bool,
+		) -> Result<(), TransactionValidityError> {
+			let header = PqAccountOf::<T>::get(who).ok_or(InvalidTransaction::BadSigner)?;
+			let role = header.role_of(scheme).ok_or(InvalidTransaction::BadSigner)?;
+			if role == KeyRole::Recovery && !manages_keys {
+				return Err(InvalidTransaction::BadSigner.into());
+			}
+			if DisabledSchemes::<T>::get().contains(&scheme) {
+				return Err(InvalidTransaction::BadSigner.into());
+			}
+			if sig.len() != scheme.signature_len() {
+				return Err(InvalidTransaction::BadProof.into());
+			}
+			if <T as Config>::Currency::balance(who).is_zero() {
+				return Err(InvalidTransaction::Payment.into());
+			}
+			let public =
+				PqPublicKeyOf::<T>::get(who, scheme).ok_or(InvalidTransaction::BadSigner)?;
+			if !scheme.verify(&public, &Self::tx_message(who, implication_hash), sig) {
+				return Err(InvalidTransaction::BadProof.into());
+			}
+			Ok(())
+		}
+
 		/// Weight of [`Self::do_register_pq_keys`] for `keys`.
 		pub fn register_weight(keys: &[NewPqKey]) -> Weight {
 			let slh = slh_count(keys.iter().map(|k| k.scheme));
-			T::WeightInfo::register_pq_keys((keys.len() as u32).saturating_sub(slh), slh)
+			<T as Config>::WeightInfo::register_pq_keys(
+				(keys.len() as u32).saturating_sub(slh),
+				slh,
+			)
 		}
 
 		/// The storage charge for `bytes` of growth.
@@ -590,12 +753,68 @@ pub mod pallet {
 			Ok(())
 		}
 
+		/// Weight of `evm_call` and `evm_create`: the gas limit's, plus the PQ account check.
+		fn evm_weight(gas_limit: u64) -> Weight {
+			<T as pallet_evm::Config>::GasWeightMapping::gas_to_weight(gas_limit, true)
+				.saturating_add(T::DbWeight::get().reads(1))
+		}
+
+		/// Fails with only the check's weight, so the gas limit's weight is not taken from the
+		/// block.
+		fn ensure_pq_account(
+			who: &T::AccountId,
+		) -> Result<(), DispatchErrorWithPostInfo<PostDispatchInfo>> {
+			if PqAccountOf::<T>::contains_key(who) {
+				return Ok(());
+			}
+			Err(DispatchErrorWithPostInfo {
+				post_info: PostDispatchInfo {
+					actual_weight: Some(T::DbWeight::get().reads(1)),
+					pays_fee: Pays::Yes,
+				},
+				error: Error::<T>::NotPqAccount.into(),
+			})
+		}
+
+		/// Turns a runner result into the call's result, as `pallet_evm::call` does, except that
+		/// the extrinsic pays (`Pays::Yes`): its length fee covers the PQ signature. The weight
+		/// fee charges the EVM's weight a second time, which is negligible next to the gas fee.
+		fn evm_outcome<V, E: Into<DispatchError>>(
+			result: Result<ExecutionInfo<V>, RunnerError<E>>,
+		) -> Result<(bool, V, PostDispatchInfo), DispatchErrorWithPostInfo<PostDispatchInfo>>
+		{
+			let check = T::DbWeight::get().reads(1);
+			let info = result.map_err(|e| DispatchErrorWithPostInfo {
+				post_info: PostDispatchInfo {
+					actual_weight: Some(e.weight.saturating_add(check)),
+					pays_fee: Pays::Yes,
+				},
+				error: e.error.into(),
+			})?;
+			let mut weight = <T as pallet_evm::Config>::GasWeightMapping::gas_to_weight(
+				info.used_gas.standard.unique_saturated_into(),
+				true,
+			);
+			if let Some(proof_size) = info.weight_info.and_then(|w| w.proof_size_usage) {
+				*weight.proof_size_mut() = proof_size;
+			}
+			let succeeded = matches!(info.exit_reason, ExitReason::Succeed(_));
+			Ok((
+				succeeded,
+				info.value,
+				PostDispatchInfo {
+					actual_weight: Some(weight.saturating_add(check)),
+					pays_fee: Pays::Yes,
+				},
+			))
+		}
+
 		pub(crate) fn charge_storage(who: &T::AccountId, bytes: u64) -> DispatchResult {
 			let amount = Self::storage_charge(bytes);
 			if amount.is_zero() {
 				return Ok(());
 			}
-			let credit = T::Currency::withdraw(
+			let credit = <T as Config>::Currency::withdraw(
 				who,
 				amount,
 				Precision::Exact,

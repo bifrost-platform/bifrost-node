@@ -69,6 +69,7 @@ pub trait WeightInfo {
 	fn remove_pq_key(s: u32, ) -> Weight;
 	fn charge_storage() -> Weight;
 	fn set_scheme_status() -> Weight;
+	fn verify_pq_signature(s: u32, ) -> Weight;
 }
 
 /// Weights for `pallet_pq_account` using the Substrate node and recommended hardware.
@@ -163,6 +164,23 @@ impl<T: frame_system::Config> WeightInfo for SubstrateWeight<T> {
 			.saturating_add(T::DbWeight::get().reads(1_u64))
 			.saturating_add(T::DbWeight::get().writes(1_u64))
 	}
+	/// Storage: `PqAccount::PqAccountOf` (r:1 w:0)
+	/// Proof: `PqAccount::PqAccountOf` (`max_values`: None, `max_size`: Some(51), added: 2526, mode: `MaxEncodedLen`)
+	/// Storage: `PqAccount::DisabledSchemes` (r:1 w:0)
+	/// Proof: `PqAccount::DisabledSchemes` (`max_values`: Some(1), `max_size`: Some(17), added: 512, mode: `MaxEncodedLen`)
+	/// Storage: `PqAccount::PqPublicKeyOf` (r:1 w:0)
+	/// Proof: `PqAccount::PqPublicKeyOf` (`max_values`: None, `max_size`: Some(1999), added: 4474, mode: `MaxEncodedLen`)
+	/// The range of component `s` is `[0, 1]`.
+	fn verify_pq_signature(s: u32, ) -> Weight {
+		// Proof Size summary in bytes:
+		//  Measured:  `2143`
+		//  Estimated: `5464`
+		// Minimum execution time: 320_000_000 picoseconds.
+		Weight::from_parts(329_000_000, 5464)
+			// Standard Error: 0
+			.saturating_add(Weight::from_parts(689_000_000, 0).saturating_mul(s.into()))
+			.saturating_add(T::DbWeight::get().reads(3_u64))
+	}
 }
 
 // For backwards compatibility and tests.
@@ -255,5 +273,22 @@ impl WeightInfo for () {
 		Weight::from_parts(5_000_000, 1502)
 			.saturating_add(RocksDbWeight::get().reads(1_u64))
 			.saturating_add(RocksDbWeight::get().writes(1_u64))
+	}
+	/// Storage: `PqAccount::PqAccountOf` (r:1 w:0)
+	/// Proof: `PqAccount::PqAccountOf` (`max_values`: None, `max_size`: Some(51), added: 2526, mode: `MaxEncodedLen`)
+	/// Storage: `PqAccount::DisabledSchemes` (r:1 w:0)
+	/// Proof: `PqAccount::DisabledSchemes` (`max_values`: Some(1), `max_size`: Some(17), added: 512, mode: `MaxEncodedLen`)
+	/// Storage: `PqAccount::PqPublicKeyOf` (r:1 w:0)
+	/// Proof: `PqAccount::PqPublicKeyOf` (`max_values`: None, `max_size`: Some(1999), added: 4474, mode: `MaxEncodedLen`)
+	/// The range of component `s` is `[0, 1]`.
+	fn verify_pq_signature(s: u32, ) -> Weight {
+		// Proof Size summary in bytes:
+		//  Measured:  `2143`
+		//  Estimated: `5464`
+		// Minimum execution time: 320_000_000 picoseconds.
+		Weight::from_parts(329_000_000, 5464)
+			// Standard Error: 0
+			.saturating_add(Weight::from_parts(689_000_000, 0).saturating_mul(s.into()))
+			.saturating_add(RocksDbWeight::get().reads(3_u64))
 	}
 }

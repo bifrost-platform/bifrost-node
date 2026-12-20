@@ -18,6 +18,7 @@ use super::*;
 use crate::testing::TestKey;
 use alloc::vec;
 use frame_benchmarking::v2::*;
+use sp_runtime::traits::One;
 use KeyRole::Routine;
 
 fn new_key<T: Config>(who: &T::AccountId, key: &TestKey) -> NewPqKey {
@@ -115,14 +116,38 @@ mod benchmarks {
 		Ok(())
 	}
 
+	/// A PQ transaction signature (`VerifyPqSignature`); `s` = 1 if the SLH-DSA key signed.
+	#[benchmark]
+	fn verify_pq_signature(s: Linear<0, 1>) -> Result<(), BenchmarkError> {
+		let who: T::AccountId = whitelisted_caller();
+		let (ml, slh) = (TestKey::ml(1), TestKey::slh(1));
+		store_keys::<T>(&who, &ml, &slh);
+		let _ = <T as Config>::Currency::deposit(
+			&who,
+			<T as Config>::Currency::minimum_balance().saturating_add(One::one()),
+			Precision::BestEffort,
+		);
+		let key = if s == 1 { &slh } else { &ml };
+		let implication_hash = [7u8; 32];
+		let sig = key.sign(&Pallet::<T>::tx_message(&who, &implication_hash));
+
+		#[block]
+		{
+			Pallet::<T>::authorize_tx(&who, key.scheme(), &sig, &implication_hash, false)
+				.map_err(|_| BenchmarkError::Stop("the signature does not verify"))?;
+		}
+
+		Ok(())
+	}
+
 	/// The native path's storage charge: withdraw and hand to `OnStorageCharge`.
 	#[benchmark]
 	fn charge_storage() -> Result<(), BenchmarkError> {
 		let who: T::AccountId = whitelisted_caller();
 		let amount = Pallet::<T>::storage_charge(2_014);
-		let _ = T::Currency::deposit(
+		let _ = <T as Config>::Currency::deposit(
 			&who,
-			amount.saturating_add(T::Currency::minimum_balance()),
+			amount.saturating_add(<T as Config>::Currency::minimum_balance()),
 			Precision::BestEffort,
 		);
 
@@ -131,7 +156,10 @@ mod benchmarks {
 			Pallet::<T>::charge_storage(&who, 2_014)?;
 		}
 
-		assert_eq!(T::Currency::balance(&who), T::Currency::minimum_balance());
+		assert_eq!(
+			<T as Config>::Currency::balance(&who),
+			<T as Config>::Currency::minimum_balance()
+		);
 		Ok(())
 	}
 

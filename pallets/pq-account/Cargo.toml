@@ -19,12 +19,17 @@ sp-runtime = { workspace = true }
 sp-core = { workspace = true }
 sp-io = { workspace = true }
 
+# Frontier
+pallet-evm = { workspace = true }
+
 # Post-quantum verification
 ml-dsa = { workspace = true }
 slh-dsa = { workspace = true }
 
 [dev-dependencies]
+fp-account = { workspace = true, features = ["std"] }
 pallet-balances = { workspace = true, features = ["std"] }
+pallet-timestamp = { workspace = true, features = ["std"] }
 
 [features]
 default = ["std"]
@@ -37,11 +42,13 @@ std = [
 	"sp-runtime/std",
 	"sp-core/std",
 	"sp-io/std",
+	"pallet-evm/std",
 ]
-try-runtime = ["frame-support/try-runtime"]
+try-runtime = ["frame-support/try-runtime", "pallet-evm/try-runtime"]
 runtime-benchmarks = [
 	"frame-benchmarking/runtime-benchmarks",
 	"frame-support/runtime-benchmarks",
 	"frame-system/runtime-benchmarks",
 	"sp-runtime/runtime-benchmarks",
+	"pallet-evm/runtime-benchmarks",
 ]

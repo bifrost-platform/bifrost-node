@@ -9191,11 +9191,14 @@ dependencies = [
 name = "pallet-pq-account"
 version = "1.0.0"
 dependencies = [
+ "fp-account",
  "frame-benchmarking",
  "frame-support",
  "frame-system",
  "ml-dsa",
  "pallet-balances",
+ "pallet-evm",
+ "pallet-timestamp",
  "parity-scale-codec",
  "scale-info",
  "slh-dsa",

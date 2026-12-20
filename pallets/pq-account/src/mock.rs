@@ -1,28 +1,36 @@
 use crate as pallet_pq_account;
 
+pub use fp_account::AccountId20;
 use frame_support::{
-	construct_runtime, derive_impl,
+	construct_runtime, derive_impl, parameter_types,
 	traits::{
 		fungible::{Balanced, Credit},
 		ConstU64, OnUnbalanced,
 	},
+	weights::Weight,
 };
 use frame_system::EnsureRoot;
+use pallet_evm::{FeeCalculator, IdentityAddressMapping};
+use sp_core::U256;
 use sp_runtime::BuildStorage;
 
-pub type AccountId = u64;
+pub type AccountId = AccountId20;
 pub type Balance = u64;
 
-pub const ALICE: AccountId = 1;
-pub const BOB: AccountId = 2;
+pub const ALICE: AccountId = AccountId20([1; 20]);
+pub const BOB: AccountId = AccountId20([2; 20]);
 /// Receives the storage charge.
-pub const TREASURY: AccountId = 99;
+pub const TREASURY: AccountId = AccountId20([99; 20]);
 pub const FEE_PER_BYTE: Balance = 10;
+/// EVM gas price, kept at 1 so gas fees fit the test balances.
+pub const GAS_PRICE: u64 = 1;
 
 construct_runtime!(
 	pub enum Test {
 		System: frame_system,
 		Balances: pallet_balances,
+		Timestamp: pallet_timestamp,
+		EVM: pallet_evm,
 		PqAccount: pallet_pq_account,
 	}
 );
@@ -39,6 +47,53 @@ impl frame_system::Config for Test {
 impl pallet_balances::Config for Test {
 	type Balance = Balance;
 	type AccountStore = System;
+}
+
+impl pallet_timestamp::Config for Test {
+	type Moment = u64;
+	type OnTimestampSet = ();
+	type MinimumPeriod = ConstU64<1>;
+	type WeightInfo = ();
+}
+
+pub struct GasPrice;
+impl FeeCalculator for GasPrice {
+	fn min_gas_price() -> (U256, Weight) {
+		(GAS_PRICE.into(), Weight::zero())
+	}
+}
+
+parameter_types! {
+	pub WeightPerGas: Weight = Weight::from_parts(1, 0);
+	pub GasLimit: U256 = U256::from(10_000_000);
+}
+
+impl pallet_evm::Config for Test {
+	type AccountProvider = pallet_evm::FrameSystemAccountProvider<Self>;
+	type FeeCalculator = GasPrice;
+	type GasWeightMapping = pallet_evm::FixedGasWeightMapping<Self>;
+	type WeightPerGas = WeightPerGas;
+	type BlockHashMapping = pallet_evm::SubstrateBlockHashMapping<Self>;
+	type CallOrigin = pallet_evm::EnsureAddressRoot<AccountId>;
+	type WithdrawOrigin = pallet_evm::EnsureAddressNever<AccountId>;
+	type AddressMapping = IdentityAddressMapping;
+	type Currency = Balances;
+	type PrecompilesType = ();
+	type PrecompilesValue = ();
+	type ChainId = ();
+	type BlockGasLimit = GasLimit;
+	type TransactionGasLimit = GasLimit;
+	type Runner = pallet_evm::runner::stack::Runner<Self>;
+	type OnChargeTransaction = ();
+	type OnCreate = ();
+	type FindAuthor = ();
+	type GasLimitPovSizeRatio = ();
+	type GasLimitStorageGrowthRatio = ();
+	type CreateOriginFilter = ();
+	type CreateInnerOriginFilter = ();
+	type FeelessCallFilter = ();
+	type Timestamp = Timestamp;
+	type WeightInfo = ();
 }
 
 /// Like the runtime's `DealWithFees`: implements only `on_unbalanceds` (fees, then tips), so a

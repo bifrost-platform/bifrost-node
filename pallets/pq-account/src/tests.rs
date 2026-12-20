@@ -183,7 +183,7 @@ fn register_rejects_bad_input() {
 #[test]
 fn register_needs_balance_for_the_storage_charge() {
 	new_test_ext().execute_with(|| {
-		let poor = 3;
+		let poor = AccountId20([3; 20]);
 		let _ = Balances::force_set_balance(RuntimeOrigin::root(), poor, 100);
 		let k = TestKey::ml(1);
 		assert_noop!(
@@ -343,13 +343,276 @@ fn message_layout() {
 	new_test_ext().execute_with(|| {
 		let genesis = System::block_hash(0);
 		let pop = PqAccount::pop_message(&ALICE);
-		assert_eq!(pop, [POP_DOMAIN, genesis.as_bytes(), &ALICE.to_le_bytes()].concat());
+		assert_eq!(pop, [POP_DOMAIN, genesis.as_bytes(), &ALICE.0].concat());
 
 		let auth =
 			PqAccount::auth_message(&ALICE, 7, &AuthAction::Remove { scheme: SlhDsaSha2_192s });
 		let expected =
-			[AUTH_DOMAIN, genesis.as_bytes(), &ALICE.to_le_bytes(), &7u32.to_le_bytes(), &[1, 2]]
-				.concat();
+			[AUTH_DOMAIN, genesis.as_bytes(), &ALICE.0, &7u32.to_le_bytes(), &[1, 2]].concat();
 		assert_eq!(auth, expected);
 	});
+}
+
+mod pq_transactions {
+	use super::*;
+	use crate::{VerifyPqSignature, TX_DOMAIN};
+	use frame_support::{dispatch::GetDispatchInfo, pallet_prelude::TransactionSource};
+	use parity_scale_codec::Encode;
+	use sp_runtime::{
+		traits::{AsSystemOriginSigner, DispatchTransaction},
+		transaction_validity::{InvalidTransaction, TransactionValidityError},
+	};
+
+	/// A PQ pipeline cut down to the signature and the nonce, enough to show what is signed.
+	type Pipeline = (VerifyPqSignature<Test>, frame_system::CheckNonce<Test>);
+	const VERSION: u8 = 1;
+
+	fn remark() -> RuntimeCall {
+		RuntimeCall::System(frame_system::Call::remark { remark: vec![1, 2, 3] })
+	}
+
+	/// Signs `call` with `nonce` the way a wallet does: over the extension version, the call and
+	/// the data of the extensions after `VerifyPqSignature`.
+	fn signed(who: AccountId, key: &TestKey, call: &RuntimeCall, nonce: u32) -> Pipeline {
+		let nonce_ext = frame_system::CheckNonce::<Test>::from(nonce);
+		let hash = sp_io::hashing::blake2_256(&(VERSION, call, &nonce_ext).encode());
+		let sig = key.sign(&PqAccount::tx_message(&who, &hash));
+		(VerifyPqSignature::new(who, key.scheme(), sig.try_into().unwrap()), nonce_ext)
+	}
+
+	fn validate(
+		ext: &Pipeline,
+		call: &RuntimeCall,
+	) -> Result<Option<AccountId>, TransactionValidityError> {
+		let (_, _, origin) = ext.validate_only(
+			RuntimeOrigin::none(),
+			call,
+			&call.get_dispatch_info(),
+			0,
+			TransactionSource::External,
+			VERSION,
+		)?;
+		Ok(origin.as_system_origin_signer().copied())
+	}
+
+	#[test]
+	fn a_routine_key_signs_a_transaction() {
+		new_test_ext().execute_with(|| {
+			let k = TestKey::ml(1);
+			assert_ok!(register(ALICE, vec![new_key(ALICE, &k, Routine)]));
+			let call = remark();
+
+			assert_eq!(validate(&signed(ALICE, &k, &call, 0), &call), Ok(Some(ALICE)));
+			assert_eq!(
+				PqAccount::tx_message(&ALICE, &[7; 32]),
+				[TX_DOMAIN, &ALICE.0, &[7; 32]].concat()
+			);
+		});
+	}
+
+	#[test]
+	fn the_signature_covers_the_call_and_later_extensions() {
+		new_test_ext().execute_with(|| {
+			let k = TestKey::ml(1);
+			assert_ok!(register(ALICE, vec![new_key(ALICE, &k, Routine)]));
+			let call = remark();
+			let bad_proof = Err(InvalidTransaction::BadProof.into());
+
+			// The nonce is another extension's data.
+			let (sig, _) = signed(ALICE, &k, &call, 0);
+			assert_eq!(validate(&(sig, frame_system::CheckNonce::from(1)), &call), bad_proof);
+			// Another call.
+			let other = RuntimeCall::System(frame_system::Call::remark { remark: vec![] });
+			assert_eq!(validate(&signed(ALICE, &k, &call, 0), &other), bad_proof);
+			// Another account with the same key cannot reuse it.
+			assert_ok!(register(BOB, vec![new_key(BOB, &k, Routine)]));
+			let (mut sig, nonce) = signed(ALICE, &k, &call, 0);
+			sig.account = BOB;
+			assert_eq!(validate(&(sig, nonce), &call), bad_proof);
+		});
+	}
+
+	#[test]
+	fn a_recovery_key_signs_only_key_management() {
+		new_test_ext().execute_with(|| {
+			let (ml, slh) = (TestKey::ml(1), TestKey::slh(1));
+			assert_ok!(register(
+				ALICE,
+				vec![new_key(ALICE, &ml, Routine), new_key(ALICE, &slh, Recovery)]
+			));
+			let call = remark();
+			assert_eq!(
+				validate(&signed(ALICE, &slh, &call, 0), &call),
+				Err(InvalidTransaction::BadSigner.into())
+			);
+
+			let manage = RuntimeCall::PqAccount(crate::Call::remove_pq_key {
+				scheme: MlDsa65,
+				auth_scheme: SlhDsaSha2_192s,
+				auth_sig: Default::default(),
+			});
+			assert_eq!(validate(&signed(ALICE, &slh, &manage, 0), &manage), Ok(Some(ALICE)));
+		});
+	}
+
+	#[test]
+	fn cheap_checks_come_before_the_verify() {
+		new_test_ext().execute_with(|| {
+			let k = TestKey::ml(1);
+			let call = remark();
+			let bad_signer = Err(InvalidTransaction::BadSigner.into());
+
+			// No keys.
+			assert_eq!(validate(&signed(ALICE, &k, &call, 0), &call), bad_signer);
+
+			assert_ok!(register(ALICE, vec![new_key(ALICE, &k, Routine)]));
+			// No key of the scheme.
+			let (mut ext, nonce) = signed(ALICE, &k, &call, 0);
+			ext.scheme = SlhDsaSha2_192s;
+			assert_eq!(validate(&(ext, nonce), &call), bad_signer);
+			// Wrong signature length.
+			let (mut ext, nonce) = signed(ALICE, &k, &call, 0);
+			ext.signature = vec![0; 10].try_into().unwrap();
+			assert_eq!(validate(&(ext, nonce), &call), Err(InvalidTransaction::BadProof.into()));
+			// Disabled scheme.
+			assert_ok!(PqAccount::set_scheme_status(RuntimeOrigin::root(), MlDsa65, false));
+			assert_eq!(validate(&signed(ALICE, &k, &call, 0), &call), bad_signer);
+			assert_ok!(PqAccount::set_scheme_status(RuntimeOrigin::root(), MlDsa65, true));
+			// No balance to pay a fee.
+			assert_ok!(Balances::force_set_balance(RuntimeOrigin::root(), ALICE, 0));
+			assert_eq!(
+				validate(&signed(ALICE, &k, &call, 0), &call),
+				Err(InvalidTransaction::Payment.into())
+			);
+		});
+	}
+
+	#[test]
+	fn an_already_authorized_origin_is_rejected() {
+		new_test_ext().execute_with(|| {
+			let k = TestKey::ml(1);
+			assert_ok!(register(ALICE, vec![new_key(ALICE, &k, Routine)]));
+			let call = remark();
+			let (ext, _) = signed(ALICE, &k, &call, 0);
+			let result = ext.validate_only(
+				RuntimeOrigin::signed(BOB),
+				&call,
+				&call.get_dispatch_info(),
+				0,
+				TransactionSource::External,
+				VERSION,
+			);
+			assert_eq!(result.err(), Some(InvalidTransaction::BadSigner.into()));
+		});
+	}
+}
+
+mod evm {
+	use super::*;
+	use crate::Event;
+	use frame_support::{dispatch::Pays, traits::Get, weights::RuntimeDbWeight};
+	use sp_core::{H160, U256};
+
+	/// Init code that deploys the one-byte contract `STOP`.
+	const INIT: [u8; 10] = [0x60, 0x00, 0x60, 0x00, 0x53, 0x60, 0x01, 0x60, 0x00, 0xf3];
+
+	fn register_alice() {
+		assert_ok!(register(ALICE, vec![new_key(ALICE, &TestKey::ml(1), Routine)]));
+	}
+
+	fn call_from(who: AccountId, max_fee_per_gas: U256) -> DispatchResultWithPostInfo {
+		PqAccount::evm_call(
+			RuntimeOrigin::signed(who),
+			H160::repeat_byte(9),
+			vec![],
+			U256::zero(),
+			100_000,
+			max_fee_per_gas,
+			None,
+			vec![],
+		)
+	}
+
+	#[test]
+	fn creates_and_calls_a_contract_from_the_signer() {
+		new_test_ext().execute_with(|| {
+			register_alice();
+			let balance = Balances::free_balance(ALICE);
+			let info = PqAccount::evm_create(
+				RuntimeOrigin::signed(ALICE),
+				INIT.to_vec(),
+				U256::zero(),
+				100_000,
+				GAS_PRICE.into(),
+				None,
+				vec![],
+			)
+			.unwrap();
+			assert_eq!(info.pays_fee, Pays::Yes);
+			let Some(Event::EvmCreated { account, address, succeeded }) =
+				System::events().into_iter().rev().find_map(|r| match r.event {
+					RuntimeEvent::PqAccount(e @ Event::EvmCreated { .. }) => Some(e),
+					_ => None,
+				})
+			else {
+				panic!("no EvmCreated event");
+			};
+			assert_eq!((account, succeeded), (ALICE, true));
+			assert_eq!(pallet_evm::AccountCodes::<Test>::get(address), vec![0x00]);
+			// The EVM bumped the nonce and charged gas.
+			assert_eq!(System::account_nonce(ALICE), 1);
+			let used = balance - Balances::free_balance(ALICE);
+			assert!(used > 50_000 && used < 100_000, "gas fee {used}");
+
+			assert_ok!(PqAccount::evm_call(
+				RuntimeOrigin::signed(ALICE),
+				address,
+				vec![],
+				U256::zero(),
+				100_000,
+				GAS_PRICE.into(),
+				None,
+				vec![],
+			));
+			System::assert_last_event(
+				Event::EvmCalled { account: ALICE, target: address, succeeded: true }.into(),
+			);
+			assert_eq!(System::account_nonce(ALICE), 2);
+		});
+	}
+
+	#[test]
+	fn a_runner_error_fails_the_call() {
+		new_test_ext().execute_with(|| {
+			register_alice();
+			// The gas price is below the base fee.
+			let result = call_from(ALICE, U256::zero());
+			assert_eq!(result.unwrap_err().post_info.pays_fee, Pays::Yes);
+			assert_eq!(System::account_nonce(ALICE), 0);
+		});
+	}
+
+	#[test]
+	fn an_account_without_pq_keys_cannot_call_the_evm() {
+		new_test_ext().execute_with(|| {
+			let error = call_from(BOB, GAS_PRICE.into()).unwrap_err();
+			assert_eq!(error.error, Error::<Test>::NotPqAccount.into());
+			// Only the check's weight is used, not the gas limit's.
+			let check =
+				<<Test as frame_system::Config>::DbWeight as Get<RuntimeDbWeight>>::get().reads(1);
+			assert_eq!(error.post_info.actual_weight, Some(check));
+			assert_eq!(System::account_nonce(BOB), 0);
+
+			let created = PqAccount::evm_create(
+				RuntimeOrigin::signed(BOB),
+				INIT.to_vec(),
+				U256::zero(),
+				100_000,
+				GAS_PRICE.into(),
+				None,
+				vec![],
+			);
+			assert_eq!(created.unwrap_err().error, Error::<Test>::NotPqAccount.into());
+		});
+	}
 }
