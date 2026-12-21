@@ -24,6 +24,7 @@ pub const TREASURY: AccountId = AccountId20([99; 20]);
 pub const FEE_PER_BYTE: Balance = 10;
 /// EVM gas price, kept at 1 so gas fees fit the test balances.
 pub const GAS_PRICE: u64 = 1;
+pub const CHAIN_ID: u64 = 49_088;
 
 construct_runtime!(
 	pub enum Test {
@@ -31,6 +32,7 @@ construct_runtime!(
 		Balances: pallet_balances,
 		Timestamp: pallet_timestamp,
 		EVM: pallet_evm,
+		Ethereum: pallet_ethereum,
 		PqAccount: pallet_pq_account,
 	}
 );
@@ -64,8 +66,10 @@ impl FeeCalculator for GasPrice {
 }
 
 parameter_types! {
-	pub WeightPerGas: Weight = Weight::from_parts(1, 0);
+	/// The runtime's: 1 s of weight per 160 M gas.
+	pub WeightPerGas: Weight = Weight::from_parts(6_250, 0);
 	pub GasLimit: U256 = U256::from(10_000_000);
+	pub const ChainId: u64 = CHAIN_ID;
 }
 
 impl pallet_evm::Config for Test {
@@ -80,7 +84,7 @@ impl pallet_evm::Config for Test {
 	type Currency = Balances;
 	type PrecompilesType = ();
 	type PrecompilesValue = ();
-	type ChainId = ();
+	type ChainId = ChainId;
 	type BlockGasLimit = GasLimit;
 	type TransactionGasLimit = GasLimit;
 	type Runner = pallet_evm::runner::stack::Runner<Self>;
@@ -107,11 +111,15 @@ impl OnUnbalanced<Credit<AccountId, Balances>> for FeeHandler {
 	}
 }
 
+#[derive_impl(pallet_ethereum::config_preludes::TestDefaultConfig)]
+impl pallet_ethereum::Config for Test {}
+
 impl pallet_pq_account::Config for Test {
 	type Currency = Balances;
 	type OnStorageCharge = FeeHandler;
 	type StorageFeePerByte = ConstU64<FEE_PER_BYTE>;
 	type GovernanceOrigin = EnsureRoot<AccountId>;
+	type EthereumOrigin = pallet_ethereum::EnsureEthereumTransaction;
 	type WeightInfo = ();
 }
 

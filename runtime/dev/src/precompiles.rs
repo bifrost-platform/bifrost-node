@@ -80,9 +80,9 @@ pub type BifrostPrecompilesAt<R> = (
 	// Solana PDA derivation (Agave `find_program_address`) at 0x0900 — a stateless view the hub
 	// uses to predict a Solana spoke's accounts at product creation.
 	PrecompileAt<AddressU64<2304>, SvmPdaPrecompile, BifrostPrecompilesChecks>,
-	// Post-quantum account keys at 0x0A00. No checks: EOA only (the precompile also requires
-	// msg.sender == tx.origin), since a contract cannot hold PQ keys.
-	PrecompileAt<AddressU64<2560>, PqAccountPrecompile<R>, ()>,
+	// Post-quantum account keys at 0x0A00. Contracts may call the views (`verify` included); key
+	// changes still require msg.sender == tx.origin inside the precompile.
+	PrecompileAt<AddressU64<2560>, PqAccountPrecompile<R>, BifrostPrecompilesChecks>,
 	PrecompileAt<AddressU64<8192>, RelayManagerPrecompile<R>, BifrostPrecompilesChecks>,
 	// Bifrost Transaction Payment Precompile at 0x0810 (2064)
 	PrecompileAt<

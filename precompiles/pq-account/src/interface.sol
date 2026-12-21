@@ -12,7 +12,8 @@ PqAccount constant PQ_ACCOUNT_CONTRACT = PqAccount(PQ_ACCOUNT_ADDRESS);
  * @dev Deployed at 0x0000000000000000000000000000000000000A00.
  * @notice Registers post-quantum public keys for the caller's existing address.
  *
- *         Callable by EOAs only (msg.sender == tx.origin).
+ *         Key changes are callable by EOAs only (msg.sender == tx.origin); the views are open
+ *         to contracts.
  *
  *         scheme: 1 = ML-DSA-65 (public key 1,952 B, signature 3,309 B),
  *                 2 = SLH-DSA-SHA2-192s (public key 48 B, signature 16,224 B).
@@ -67,4 +68,21 @@ interface PqAccount {
 
     /// @dev The account's public key of `scheme`, or empty bytes if it has none.
     function getKey(address account, uint8 scheme) external view returns (bytes memory);
+
+    /// @dev Gas a PQ transaction (type 0x50, sent with eth_sendRawTransaction) signed with
+    ///      `scheme` pays on top of an Ethereum transaction's intrinsic gas: the signature
+    ///      verify plus 16 gas per signature byte. Set the gas limit to
+    ///      eth_estimateGas × your margin + txExtraGas(scheme). Reverts on an unknown scheme.
+    function txExtraGas(uint8 scheme) external view returns (uint64);
+
+    /// @dev Whether `signature` is by `signer`'s enabled Routine key of `scheme` over
+    ///          "bifrost/pq-account/msg/v1" || hash
+    ///      (pure mode, empty context string). Returns false on a bad signature or an unknown
+    ///      scheme; reverts only on malformed input or a signature over 16,224 bytes. Costs
+    ///      the verify's gas (ML-DSA-65 64,640, SLH-DSA-SHA2-192s 174,880). PQ signatures do
+    ///      not recover a public key, so unlike ecrecover the signer is an input.
+    function verify(address signer, bytes32 hash, uint8 scheme, bytes calldata signature)
+        external
+        view
+        returns (bool);
 }

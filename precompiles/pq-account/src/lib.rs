@@ -3,7 +3,8 @@
 //! EVM precompile for `pallet-pq-account` (address 0x0A00).
 //!
 //! Same rules as the pallet's extrinsics; see that crate. Differences:
-//! - EOA only (`msg.sender == tx.origin`): a contract cannot hold PQ keys.
+//! - Key changes are EOA only (`msg.sender == tx.origin`): a contract cannot hold PQ keys. The
+//!   views, `txExtraGas` and `verify` included, are open to contracts.
 //! - Storage is paid as EVM storage gas (Frontier charges max(normal, PoV, storage) gas), so this
 //!   calls the pallet's `do_*` functions, which skip the native storage charge.
 //! - `scheme` / `role` are `uint8`: 1 = ML-DSA-65, 2 = SLH-DSA-SHA2-192s; 0 = Routine, 1 =
@@ -22,7 +23,7 @@ use pallet_pq_account::{
 	PqScheme, WeightInfo, MAX_PQ_KEYS, MAX_PQ_PUBLIC_KEY_LEN, MAX_PQ_SIGNATURE_LEN,
 };
 use precompile_utils::prelude::*;
-use sp_core::{ConstU32, MaxEncodedLen};
+use sp_core::{ConstU32, MaxEncodedLen, H256};
 use sp_runtime::{traits::Dispatchable, DispatchError};
 use sp_std::{marker::PhantomData, vec::Vec};
 
@@ -137,6 +138,41 @@ where
 			.unwrap_or_default()
 			.into_inner()
 			.into())
+	}
+
+	/// Gas a PQ transaction of `scheme` pays on top of an Ethereum transaction's intrinsic gas,
+	/// the same value the chain charges. Add it to `eth_estimateGas`'s estimate.
+	#[precompile::public("txExtraGas(uint8)")]
+	#[precompile::view]
+	fn tx_extra_gas(_handle: &mut impl PrecompileHandle, scheme: u8) -> EvmResult<u64> {
+		Ok(PqAccount::<Runtime>::tx_extra_gas(Self::scheme(scheme)?))
+	}
+
+	/// Whether `signature` is by `signer`'s enabled Routine key of `scheme` over
+	/// `"bifrost/pq-account/msg/v1" ‖ hash`. False if it is not; an unknown scheme is false
+	/// without the verify's gas. Reverts only when the input does not decode, a signature over
+	/// `MAX_PQ_SIGNATURE_LEN` included. Neither scheme can recover a public key from a
+	/// signature, so there is no `ecrecover` counterpart: the signer is an input.
+	#[precompile::public("verify(address,bytes32,uint8,bytes)")]
+	#[precompile::view]
+	fn verify(
+		handle: &mut impl PrecompileHandle,
+		signer: Address,
+		hash: H256,
+		scheme: u8,
+		signature: SignatureBytes,
+	) -> EvmResult<bool> {
+		let Ok(scheme) = PqScheme::decode(&mut &[scheme][..]) else { return Ok(false) };
+		let weight =
+			<Runtime as pallet_pq_account::Config>::WeightInfo::verify_pq_signature(slh_count([
+				scheme,
+			]));
+		RuntimeHelper::<Runtime>::record_external_cost(handle, weight, 0)?;
+		handle.record_cost(Runtime::GasWeightMapping::weight_to_gas(weight))?;
+		let who = <Runtime::AddressMapping as AddressMapping<Runtime::AccountId>>::into_account_id(
+			signer.into(),
+		);
+		Ok(PqAccount::<Runtime>::verify_message(&who, &hash.0, scheme, signature.as_bytes()))
 	}
 }
 

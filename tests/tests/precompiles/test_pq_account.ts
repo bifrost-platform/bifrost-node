@@ -170,7 +170,7 @@ describeDevNode('precompile_pq_account - EOA key registration', (context) => {
 describeDevNode('precompile_pq_account - contract callers', (context) => {
   const baltathar = TEST_CONTROLLERS[1];
 
-  it('reverts when a contract calls it', async function () {
+  it('reverts when a contract changes keys', async function () {
     this.timeout(60000);
     const deploy = await sendTx(context, baltathar, undefined, FORWARDER_BYTECODE);
     expect(deploy.status).to.equal(1n);

@@ -18,9 +18,15 @@ frame-system = { workspace = true }
 sp-runtime = { workspace = true }
 sp-core = { workspace = true }
 sp-io = { workspace = true }
+sp-api = { workspace = true }
+
+# Ethereum transaction encoding
+ethereum = { workspace = true }
+rlp = { workspace = true }
 
 # Frontier
 pallet-evm = { workspace = true }
+pallet-ethereum = { workspace = true }
 
 # Post-quantum verification
 ml-dsa = { workspace = true }
@@ -42,13 +48,22 @@ std = [
 	"sp-runtime/std",
 	"sp-core/std",
 	"sp-io/std",
+	"sp-api/std",
+	"ethereum/std",
+	"rlp/std",
 	"pallet-evm/std",
+	"pallet-ethereum/std",
 ]
-try-runtime = ["frame-support/try-runtime", "pallet-evm/try-runtime"]
+try-runtime = [
+	"frame-support/try-runtime",
+	"pallet-evm/try-runtime",
+	"pallet-ethereum/try-runtime",
+]
 runtime-benchmarks = [
 	"frame-benchmarking/runtime-benchmarks",
 	"frame-support/runtime-benchmarks",
 	"frame-system/runtime-benchmarks",
 	"sp-runtime/runtime-benchmarks",
 	"pallet-evm/runtime-benchmarks",
+	"pallet-ethereum/runtime-benchmarks",
 ]

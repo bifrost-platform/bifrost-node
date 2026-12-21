@@ -1,6 +1,13 @@
+/// `impl_common_runtime_apis!{ <custom impls> }` implements the runtime APIs every runtime shares.
+/// `impl_common_runtime_apis!{ pq_account: PqAccount; <custom impls> }` also shows
+/// `pallet_pq_account`'s `transact` (PQ transactions sent through `eth_sendRawTransaction`) as the
+/// Ethereum transaction it records, in the pool views and in tracing.
 #[macro_export]
 macro_rules! impl_common_runtime_apis {
-	{$($custom:tt)*} => {
+	{pq_account: $pq:ident; $($custom:tt)*} => {
+		$crate::impl_common_runtime_apis!{@impl [$pq] $($custom)*}
+	};
+	{@impl [$($pq:ident)?] $($custom:tt)*} => {
 		use ethereum::AuthorizationList;
 		use pallet_evm::FeelessCallFilter;
 
@@ -121,6 +128,17 @@ macro_rules! impl_common_runtime_apis {
 										Executive::apply_extrinsic(ext)
 									}
 								}
+								$(
+								RuntimeCall::$pq(call) if call.is_self_contained() => {
+									frame_system::BlockWeight::<Runtime>::kill();
+									if call.ethereum_transaction().as_ref() == Some(traced_transaction) {
+										EvmTracer::new().trace(|| Executive::apply_extrinsic(ext));
+										return Ok(());
+									} else {
+										Executive::apply_extrinsic(ext)
+									}
+								}
+								)?
 								_ => Executive::apply_extrinsic(ext),
 							};
 						}
@@ -191,6 +209,33 @@ macro_rules! impl_common_runtime_apis {
 										}
 									}
 								}
+								$(
+								RuntimeCall::$pq(call) if call.is_self_contained() => {
+									frame_system::BlockWeight::<Runtime>::kill();
+									let tx_hash =
+										call.ethereum_transaction().map(|t| t.hash()).unwrap_or_default();
+									if known_transactions.contains(&tx_hash) {
+										EvmTracer::emit_new();
+										EvmTracer::new().trace(|| {
+											if let Err(err) = Executive::apply_extrinsic(ext) {
+												log::debug!(
+													target: "tracing",
+													"Could not trace eth transaction (hash: {}): {:?}",
+													&tx_hash,
+													err
+												);
+											}
+										});
+									} else if let Err(err) = Executive::apply_extrinsic(ext) {
+										log::debug!(
+											target: "tracing",
+											"Failed to apply eth extrinsic (hash: {}): {:?}",
+											&tx_hash,
+											err
+										);
+									}
+								}
+								)?
 								_ => {
 									if let Err(err) = Executive::apply_extrinsic(ext) {
 										log::debug!(
@@ -289,6 +334,7 @@ macro_rules! impl_common_runtime_apis {
 						.into_iter()
 						.filter_map(|xt| match xt.0.function {
 							RuntimeCall::Ethereum(transact { transaction }) => Some(transaction),
+							$(RuntimeCall::$pq(call) => call.ethereum_transaction(),)?
 							_ => None,
 						})
 						.collect(),
@@ -296,6 +342,7 @@ macro_rules! impl_common_runtime_apis {
 						.into_iter()
 						.filter_map(|xt| match xt.0.function {
 							RuntimeCall::Ethereum(transact { transaction }) => Some(transaction),
+							$(RuntimeCall::$pq(call) => call.ethereum_transaction(),)?
 							_ => None,
 						})
 						.collect(),
@@ -508,6 +555,7 @@ macro_rules! impl_common_runtime_apis {
 				) -> Vec<EthereumTransaction> {
 					xts.into_iter().filter_map(|xt| match xt.0.function {
 						RuntimeCall::Ethereum(transact{transaction}) => Some(transaction),
+						$(RuntimeCall::$pq(call) => call.ethereum_transaction(),)?
 						_ => None
 					}).collect::<Vec<EthereumTransaction>>()
 				}
@@ -667,5 +715,8 @@ macro_rules! impl_common_runtime_apis {
 				}
 			}
 		}
+	};
+	{$($custom:tt)*} => {
+		$crate::impl_common_runtime_apis!{@impl [] $($custom)*}
 	};
 }

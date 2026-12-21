@@ -1465,6 +1465,7 @@ impl pallet_pq_account::Config for Runtime {
 	type OnStorageCharge = DealWithFees<Runtime>;
 	type StorageFeePerByte = PqStorageFeePerByte;
 	type GovernanceOrigin = EnsureRoot<AccountId>;
+	type EthereumOrigin = pallet_ethereum::EnsureEthereumTransaction;
 	type WeightInfo = pallet_pq_account::weights::SubstrateWeight<Runtime>;
 }
 
@@ -1727,8 +1728,21 @@ mod benches {
 	);
 }
 
-bifrost_common_runtime::impl_common_runtime_apis!();
-bifrost_common_runtime::impl_self_contained_call!();
+bifrost_common_runtime::impl_common_runtime_apis! {
+	pq_account: PqAccount;
+
+	impl pallet_pq_account::PqAccountApi<Block> for Runtime {
+		fn convert_pq_transaction(
+			envelope: Vec<u8>,
+		) -> Option<(<Block as BlockT>::Extrinsic, H256)> {
+			let (transaction, signature) = pallet_pq_account::eth::decode_envelope(&envelope)?;
+			let hash = transaction.hash();
+			let call = pallet_pq_account::Call::<Runtime>::transact { transaction, signature };
+			Some((UncheckedExtrinsic::new_bare(call.into()), hash))
+		}
+	}
+}
+bifrost_common_runtime::impl_self_contained_call! { pq_account: PqAccount }
 
 #[cfg(test)]
 mod fee_tests {

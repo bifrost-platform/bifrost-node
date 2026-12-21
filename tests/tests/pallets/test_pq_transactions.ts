@@ -1,6 +1,8 @@
 import { expect } from 'chai';
+import { ethers } from 'ethers';
 
 import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
+import { slh_dsa_sha2_192s } from '@noble/post-quantum/slh-dsa.js';
 import { Keyring } from '@polkadot/api';
 import { compactFromU8a, compactToU8a, hexToU8a, stringToU8a, u8aConcat, u8aToHex } from '@polkadot/util';
 import { blake2AsU8a } from '@polkadot/util-crypto';
@@ -8,16 +10,36 @@ import { blake2AsU8a } from '@polkadot/util-crypto';
 import { TEST_CONTROLLERS } from '../../constants/keys';
 import { describeDevNode, INodeContext } from '../set_dev_node';
 import { customWeb3Request } from '../providers';
+import { createTransaction } from '../transactions';
+import { sleep } from '../utils';
 
 const ML_DSA_65 = 1;
+const SLH_DSA_SHA2_192S = 2;
 // Extrinsic v5 general transaction: type bits 0b01, version 5.
 const GENERAL_V5 = 0x45;
 // pallet-pq-account's pipeline: VerifyPqSignature, then the extensions of a v4 transaction.
 const PQ_EXTENSION_VERSION = 1;
 
+// PQ transactions sent with eth_sendRawTransaction.
+const PQ_TX_TYPE = '0x50';
+const PQ_ACCOUNT_ADDRESS = '0x0000000000000000000000000000000000000A00';
+const PQ_ACCOUNT = new ethers.Interface([
+  'function txExtraGas(uint8 scheme) view returns (uint64)',
+  'function verify(address signer, bytes32 hash, uint8 scheme, bytes signature) view returns (bool)',
+]);
+// The design's txExtraGas(ML-DSA-65): verify weight / 6,250 ps per gas + 16 gas × 3,309 bytes.
+const ML_DSA_65_EXTRA_GAS = 64_640n + 52_944n;
+// The same for SLH-DSA-SHA2-192s: 174,880 + 16 gas × 16,224 bytes.
+const SLH_DSA_EXTRA_GAS = 174_880n + 259_584n;
+
 interface PqSigner {
   address: string;
   secretKey: Uint8Array;
+  scheme: number;
+}
+
+function pqSign(signer: PqSigner, message: Uint8Array): Uint8Array {
+  return (signer.scheme === SLH_DSA_SHA2_192S ? slh_dsa_sha2_192s : ml_dsa65).sign(message, signer.secretKey);
 }
 
 function u32le(value: number): Uint8Array {
@@ -82,6 +104,92 @@ async function rejection(context: INodeContext, extrinsic: string): Promise<stri
   return expect.fail('the pool accepted it');
 }
 
+interface EthTx {
+  chainId: bigint;
+  nonce: number;
+  maxPriorityFeePerGas: bigint;
+  maxFeePerGas: bigint;
+  gasLimit: bigint;
+  to: string | null;
+  value: bigint;
+  data: string;
+}
+
+/** The envelope's fields before pqSignature: an EIP-1559 transaction's, then from and scheme. */
+function envelopeFields(tx: EthTx, signer: PqSigner): ethers.RlpStructuredDataish[] {
+  const int = (n: bigint | number) => ethers.toBeArray(n);
+  return [
+    int(tx.chainId), int(tx.nonce), int(tx.maxPriorityFeePerGas), int(tx.maxFeePerGas),
+    int(tx.gasLimit), tx.to ?? '0x', int(tx.value), tx.data, [], signer.address, int(signer.scheme),
+  ];
+}
+
+/**
+ * Signs `tx` as a wallet does and returns the raw envelope for eth_sendRawTransaction:
+ * `0x50 ‖ RLP([...fields, pqSignature])`. The PQ key signs
+ * `"bifrost/pq-account/eth-tx/v1" ‖ keccak256(0x50 ‖ RLP(fields))`.
+ */
+function pqEthTransaction(tx: EthTx, signer: PqSigner): string {
+  const fields = envelopeFields(tx, signer);
+  const digest = ethers.keccak256(ethers.concat([PQ_TX_TYPE, ethers.encodeRlp(fields)]));
+  const message = ethers.concat([ethers.toUtf8Bytes('bifrost/pq-account/eth-tx/v1'), digest]);
+  const signature = pqSign(signer, ethers.getBytes(message));
+  return ethers.concat([PQ_TX_TYPE, ethers.encodeRlp([...fields, signature])]);
+}
+
+/** The EIP-1559 transaction a PQ transaction is recorded as: v = 0, r = tag ‖ scheme ‖ from, s = 1. */
+function pqRecord(tx: EthTx, signer: PqSigner): ethers.Transaction {
+  return ethers.Transaction.from({
+    type: 2,
+    chainId: tx.chainId,
+    nonce: tx.nonce,
+    maxPriorityFeePerGas: tx.maxPriorityFeePerGas,
+    maxFeePerGas: tx.maxFeePerGas,
+    gasLimit: tx.gasLimit,
+    to: tx.to,
+    value: tx.value,
+    data: tx.data,
+    accessList: [],
+    signature: {
+      r: ethers.concat([ethers.toUtf8Bytes('bifrost-pq1'), new Uint8Array([signer.scheme]), signer.address]),
+      s: ethers.toBeHex(1, 32),
+      yParity: 0,
+    },
+  });
+}
+
+function sendRaw(context: INodeContext, raw: string): Promise<string> {
+  return customWeb3Request(context.web3, 'eth_sendRawTransaction', [raw]) as Promise<string>;
+}
+
+/** The RPC's reason for rejecting a raw transaction. */
+async function rawRejection(context: INodeContext, raw: string): Promise<string> {
+  try {
+    await sendRaw(context, raw);
+  } catch (e: any) {
+    return e.message;
+  }
+  return expect.fail('the node accepted it');
+}
+
+// Raw RPC for nonces and balances: ethers caches an identical request for 250 ms, which would
+// hide a transaction just sent or sealed.
+async function ethNonce(context: INodeContext, address: string, tag = 'latest'): Promise<number> {
+  return Number(await customWeb3Request(context.web3, 'eth_getTransactionCount', [address, tag]));
+}
+
+async function ethBalance(context: INodeContext, address: string): Promise<bigint> {
+  return BigInt(await customWeb3Request(context.web3, 'eth_getBalance', [address, 'latest']) as string);
+}
+
+async function txExtraGas(context: INodeContext, scheme: number): Promise<bigint> {
+  const out = await context.ethers.call({
+    to: PQ_ACCOUNT_ADDRESS,
+    data: PQ_ACCOUNT.encodeFunctionData('txExtraGas', [scheme]),
+  });
+  return PQ_ACCOUNT.decodeFunctionResult('txExtraGas', out)[0];
+}
+
 async function nonceOf(context: INodeContext, address: string): Promise<number> {
   return (await context.polkadotApi.query.system.account(address)).nonce.toNumber();
 }
@@ -104,29 +212,65 @@ async function include(context: INodeContext, extrinsic: string) {
     .map(({ event }) => ({ name: `${event.section}.${event.method}`, data: event.data.toJSON() as any[] }));
 }
 
+/** Registers `owner`'s first PQ key, a Routine key of `signer`'s scheme, with its ECDSA key. */
+async function registerRoutineKey(
+  context: INodeContext,
+  owner: { public: string, private: string },
+  signer: PqSigner,
+  publicKey: Uint8Array,
+) {
+  const api = context.polkadotApi;
+  const pop = u8aConcat(
+    stringToU8a('bifrost/pq-account/pop/v1'),
+    api.genesisHash.toU8a(),
+    hexToU8a(owner.public),
+  );
+  const pair = new Keyring({ type: 'ethereum' }).addFromUri(owner.private);
+  await api.tx.pqAccount.registerPqKeys([{
+    scheme: signer.scheme === SLH_DSA_SHA2_192S ? 'SlhDsaSha2_192s' : 'MlDsa65',
+    role: 'Routine',
+    public: u8aToHex(publicKey),
+    popSig: u8aToHex(pqSign(signer, pop)),
+  }]).signAndSend(pair);
+  await context.createBlock();
+  expect((await api.query.pqAccount.pqAccountOf(owner.public) as any).isSome).to.equal(true);
+}
+
+/** Init code that deploys `runtime` (under 256 bytes): copies it out of the code and returns it. */
+function initCode(runtime: string): string {
+  return ethers.concat(['0x60', ethers.toBeHex(ethers.dataLength(runtime)), '0x80600b6000396000f3', runtime]);
+}
+
+/** `eth_subscribe(...params)` on its own websocket; collects the notifications' results. */
+async function subscribe(context: INodeContext, params: any[]) {
+  const ws = new WebSocket(`ws://127.0.0.1:${context.rpcPort}`);
+  const sub = { results: [] as any[], close: () => ws.close() };
+  await new Promise<void>((resolve, reject) => {
+    ws.onerror = reject;
+    ws.onopen = () => ws.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_subscribe', params }));
+    ws.onmessage = (msg) => {
+      const data = JSON.parse(msg.data as string);
+      if (data.id === 1) resolve();
+      else if (data.method === 'eth_subscription') sub.results.push(data.params.result);
+    };
+  });
+  return sub;
+}
+
+async function waitFor(sub: { results: any[] }, count: number, timeoutMs = 10_000) {
+  const end = Date.now() + timeoutMs;
+  while (sub.results.length < count && Date.now() < end) await sleep(100);
+}
+
 describeDevNode('pallet_pq_account - PQ-signed transactions', (context) => {
   const dorothy = TEST_CONTROLLERS[3];
   const receiver = TEST_CONTROLLERS[4].public;
   const key = ml_dsa65.keygen(new Uint8Array(32).fill(7));
-  const signer: PqSigner = { address: dorothy.public, secretKey: key.secretKey };
+  const signer: PqSigner = { address: dorothy.public, secretKey: key.secretKey, scheme: ML_DSA_65 };
 
   before('register an ML-DSA Routine key with the ECDSA key', async function () {
     this.timeout(60000);
-    const api = context.polkadotApi;
-    const pop = u8aConcat(
-      stringToU8a('bifrost/pq-account/pop/v1'),
-      api.genesisHash.toU8a(),
-      hexToU8a(dorothy.public),
-    );
-    const pair = new Keyring({ type: 'ethereum' }).addFromUri(dorothy.private);
-    await api.tx.pqAccount.registerPqKeys([{
-      scheme: 'MlDsa65',
-      role: 'Routine',
-      public: u8aToHex(key.publicKey),
-      popSig: u8aToHex(ml_dsa65.sign(pop, key.secretKey)),
-    }]).signAndSend(pair);
-    await context.createBlock();
-    expect((await api.query.pqAccount.pqAccountOf(dorothy.public) as any).isSome).to.equal(true);
+    await registerRoutineKey(context, dorothy, signer, key.publicKey);
   });
 
   it('a PQ-signed transfer moves funds, uses one nonce and pays the fee', async function () {
@@ -192,32 +336,389 @@ describeDevNode('pallet_pq_account - PQ-signed transactions', (context) => {
     expect(extra > 100_000_000n).to.equal(true, `extension weight ${extra}`);
   });
 
-  it('creates and calls a contract from a PQ-signed transaction', async function () {
-    this.timeout(60000);
-    const api = context.polkadotApi;
-    const gasPrice = BigInt(await context.web3.eth.getGasPrice());
+  describe('sent with eth_sendRawTransaction', () => {
+    let chainId: bigint;
+    let gasPrice: bigint;
+    let extraGas: bigint;
 
-    // Runtime code: CALLER, PUSH1 0, SSTORE, STOP. Init code copies it out and returns it.
-    const init = '0x600580600b6000396000f3' + '3360005500';
-    let nonce = await nonceOf(context, dorothy.public);
-    const create = api.tx.pqAccount.evmCreate(init, 0, 200_000, gasPrice, null, []).method.toU8a();
-    // EvmCreated { account, address, succeeded }
-    const created = (await include(context, pqTransaction(context, signer, create, nonce)))
-      .find((e) => e.name === 'pqAccount.EvmCreated')!;
-    expect(created.data[2]).to.equal(true);
-    const address: string = created.data[1];
-    expect(await context.web3.eth.getCode(address)).to.equal('0x3360005500');
-    // The extrinsic's nonce and the EVM's.
-    expect(await nonceOf(context, dorothy.public)).to.equal(nonce + 2);
+    /** A transaction from dorothy at her next nonce. */
+    async function ethTx(fields: Partial<EthTx>): Promise<EthTx> {
+      return {
+        chainId,
+        nonce: await ethNonce(context, dorothy.public, 'pending'),
+        maxPriorityFeePerGas: 0n,
+        maxFeePerGas: gasPrice,
+        gasLimit: 21_000n + extraGas,
+        to: receiver,
+        value: 0n,
+        data: '0x',
+        ...fields,
+      };
+    }
 
-    nonce += 2;
-    const call = api.tx.pqAccount.evmCall(address, '0x', 0, 100_000, gasPrice, null, []).method.toU8a();
-    // EvmCalled { account, target, succeeded }
-    const called = (await include(context, pqTransaction(context, signer, call, nonce)))
-      .find((e) => e.name === 'pqAccount.EvmCalled')!;
-    expect(called.data[2]).to.equal(true);
-    // The contract stored msg.sender: the PQ-signing account.
-    const slot0 = await context.web3.eth.getStorageAt(address, 0);
-    expect(BigInt(slot0)).to.equal(BigInt(dorothy.public));
+    /** Sends `tx` signed by `by` (dorothy's ML-DSA key), seals a block and returns the receipt. */
+    async function sendAndSeal(tx: EthTx, by: PqSigner = signer) {
+      const hash = await sendRaw(context, pqEthTransaction(tx, by));
+      expect(hash).to.equal(pqRecord(tx, by).hash);
+      await context.createBlock();
+      const receipt = (await context.ethers.getTransactionReceipt(hash))!;
+      expect(receipt.status).to.equal(1);
+      return receipt;
+    }
+
+    before(async () => {
+      chainId = (await context.ethers.getNetwork()).chainId;
+      gasPrice = BigInt(await context.web3.eth.getGasPrice());
+      extraGas = await txExtraGas(context, ML_DSA_65);
+    });
+
+    it('txExtraGas is the verify plus 16 gas per signature byte', async function () {
+      expect(extraGas).to.equal(ML_DSA_65_EXTRA_GAS);
+    });
+
+    it('a PQ transfer is pending under its sender, then recorded as an EIP-1559 transaction', async function () {
+      this.timeout(60000);
+      const tx = await ethTx({ value: 10n ** 18n });
+      const [senderBefore, receiverBefore] = await Promise.all([
+        ethBalance(context, dorothy.public), ethBalance(context, receiver),
+      ]);
+
+      // eth_sendRawTransaction returns the record's EIP-1559 hash.
+      const hash = await sendRaw(context, pqEthTransaction(tx, signer));
+      const record = pqRecord(tx, signer);
+      expect(hash).to.equal(record.hash);
+
+      // Pending: its sender, and the nonce counted.
+      const pending: any = await customWeb3Request(context.web3, 'eth_getTransactionByHash', [hash]);
+      expect(pending.blockHash).to.equal(null);
+      expect(pending.from.toLowerCase()).to.equal(dorothy.public.toLowerCase());
+      expect(await ethNonce(context, dorothy.public, 'pending')).to.equal(tx.nonce + 1);
+      const content: any = await customWeb3Request(context.web3, 'txpool_content', []);
+      const queued = Object.entries(content.pending)
+        .find(([from]) => from.toLowerCase() === dorothy.public.toLowerCase());
+      expect(queued, 'not in txpool_content under its sender').to.not.equal(undefined);
+      expect((Object.values(queued![1] as any)[0] as any).hash).to.equal(hash);
+
+      await context.createBlock();
+
+      // Mined: an EIP-1559 transaction with the PQ record signature, gasUsed with the extra gas.
+      const mined = (await context.ethers.getTransaction(hash))!;
+      expect(mined.type).to.equal(2);
+      expect(mined.from).to.equal(ethers.getAddress(dorothy.public));
+      expect(mined.signature.r).to.equal(record.signature!.r);
+      expect(mined.signature.s).to.equal(ethers.toBeHex(1, 32));
+      expect(mined.signature.yParity).to.equal(0);
+      const block = (await context.ethers.getBlock(mined.blockNumber!))!;
+      expect(block.transactions).to.include(hash);
+
+      const receipt = (await context.ethers.getTransactionReceipt(hash))!;
+      expect(receipt.status).to.equal(1);
+      expect(receipt.from).to.equal(ethers.getAddress(dorothy.public));
+      expect(receipt.gasUsed).to.equal(21_000n + extraGas);
+      expect(await ethBalance(context, receiver)).to.equal(receiverBefore + tx.value);
+      expect(await ethBalance(context, dorothy.public))
+        .to.equal(senderBefore - receipt.gasUsed * receipt.gasPrice - tx.value);
+      expect(await ethNonce(context, dorothy.public)).to.equal(tx.nonce + 1);
+
+      // Tracing replays it like an Ethereum transaction.
+      const call: any = await customWeb3Request(
+        context.web3, 'debug_traceTransaction', [hash, { tracer: 'callTracer' }],
+      );
+      expect([call.from.toLowerCase(), call.to.toLowerCase(), BigInt(call.value)])
+        .to.deep.equal([dorothy.public.toLowerCase(), receiver.toLowerCase(), tx.value]);
+    });
+
+    it('an SLH-DSA-signed PQ transfer pays the SLH-DSA extra gas', async function () {
+      this.timeout(120000);
+      const owner = TEST_CONTROLLERS[6];
+      const slh = slh_dsa_sha2_192s.keygen(new Uint8Array(72).fill(9));
+      const slhSigner: PqSigner = { address: owner.public, secretKey: slh.secretKey, scheme: SLH_DSA_SHA2_192S };
+      await registerRoutineKey(context, owner, slhSigner, slh.publicKey);
+
+      const slhExtraGas = await txExtraGas(context, SLH_DSA_SHA2_192S);
+      expect(slhExtraGas).to.equal(SLH_DSA_EXTRA_GAS);
+      const tx = await ethTx({
+        nonce: await ethNonce(context, owner.public, 'pending'),
+        value: 10n ** 18n,
+        gasLimit: 21_000n + slhExtraGas,
+      });
+      const [senderBefore, receiverBefore] = await Promise.all([
+        ethBalance(context, owner.public), ethBalance(context, receiver),
+      ]);
+
+      // The record's r carries scheme 2, so its hash differs from an ML-DSA record's.
+      const receipt = await sendAndSeal(tx, slhSigner);
+      expect(receipt.from).to.equal(ethers.getAddress(owner.public));
+      expect(receipt.gasUsed).to.equal(21_000n + slhExtraGas);
+      expect(await ethBalance(context, receiver)).to.equal(receiverBefore + tx.value);
+      expect(await ethBalance(context, owner.public))
+        .to.equal(senderBefore - receipt.gasUsed * receipt.gasPrice - tx.value);
+    });
+
+    it('creates a contract and calls it, with logs, from PQ transactions', async function () {
+      this.timeout(60000);
+      // Runtime code: CALLER, PUSH1 0, SSTORE, PUSH1 0, PUSH1 0, LOG0, STOP. Init code copies it
+      // out and returns it.
+      const runtime = '0x3360005560006000a000';
+      const init = initCode(runtime);
+      const createGas = await context.ethers.estimateGas({ from: dorothy.public, data: init });
+      const create = await ethTx({ to: null, data: init, gasLimit: createGas + extraGas });
+      const created = await sendAndSeal(create);
+      const contract = ethers.getCreateAddress({ from: dorothy.public, nonce: create.nonce });
+      expect(created.contractAddress).to.equal(contract);
+      expect(await context.ethers.getCode(contract)).to.equal(runtime);
+
+      const callGas = await context.ethers.estimateGas({ from: dorothy.public, to: contract });
+      const called = await sendAndSeal(await ethTx({ to: contract, gasLimit: callGas + extraGas }));
+      // The contract saw the PQ signer as msg.sender, and its log is in the receipt and eth_getLogs.
+      expect(BigInt(await context.ethers.getStorage(contract, 0))).to.equal(BigInt(dorothy.public));
+      expect(called.logs.map((log) => log.address)).to.deep.equal([contract]);
+      const logs = await context.ethers.getLogs({ address: contract, fromBlock: called.blockNumber });
+      expect(logs.map((log) => log.transactionHash)).to.deep.equal([called.hash]);
+    });
+
+    it('rejects a stale, tampered, unauthorized or underpaid PQ transaction', async function () {
+      this.timeout(60000);
+      const tx = await ethTx({});
+      const raw = pqEthTransaction(tx, signer);
+      await sendAndSeal(tx);
+      expect(await rawRejection(context, raw)).to.match(/nonce too low/);
+
+      const next = await ethTx({});
+      // A flipped byte in the signature, which ends the envelope.
+      const tampered = ethers.getBytes(pqEthTransaction(next, signer));
+      tampered[tampered.length - 100] ^= 1;
+      expect(await rawRejection(context, ethers.hexlify(tampered))).to.match(/invalid sender/);
+
+      // An account without a PQ key, signing with someone else's.
+      const stranger = { ...signer, address: TEST_CONTROLLERS[5].public };
+      const strangerTx = { ...next, nonce: await ethNonce(context, stranger.address) };
+      expect(await rawRejection(context, pqEthTransaction(strangerTx, stranger))).to.match(/unknown error/);
+
+      // Too little gas for the extra gas.
+      const underpaid = { ...next, gasLimit: 21_000n + extraGas - 1n };
+      expect(await rawRejection(context, pqEthTransaction(underpaid, signer))).to.match(/intrinsic gas too low/);
+
+      expect(await rawRejection(context, '0x50c0')).to.match(/decode transaction failed/);
+    });
+
+    it('refuses an ECDSA transaction carrying a PQ record signature', async function () {
+      // Without the runtime's check, this recovers to an unfunded address and fails on funds.
+      const forged = pqRecord(await ethTx({}), signer);
+      expect(await rawRejection(context, forged.serialized)).to.match(/unknown error/);
+    });
+
+    it('verify checks a PQ signature by an account\'s Routine key, for an EOA or a contract', async function () {
+      this.timeout(60000);
+      const hash = ethers.keccak256('0x1234');
+      const message = ethers.concat([ethers.toUtf8Bytes('bifrost/pq-account/msg/v1'), hash]);
+      const signature = pqSign(signer, ethers.getBytes(message));
+      const verify = async (who: string, digest: string, scheme: number, via = PQ_ACCOUNT_ADDRESS) => {
+        const data = PQ_ACCOUNT.encodeFunctionData('verify', [who, digest, scheme, signature]);
+        const out = await context.ethers.call({ to: via, data });
+        return PQ_ACCOUNT.decodeFunctionResult('verify', out)[0];
+      };
+      expect(await verify(dorothy.public, hash, ML_DSA_65)).to.equal(true);
+      expect(await verify(dorothy.public, ethers.keccak256('0x5678'), ML_DSA_65)).to.equal(false);
+      expect(await verify(receiver, hash, ML_DSA_65)).to.equal(false);
+      expect(await verify(dorothy.public, hash, 9)).to.equal(false);
+      // The verify's gas: 64,640 for ML-DSA-65.
+      const gas = await context.ethers.estimateGas({
+        to: PQ_ACCOUNT_ADDRESS,
+        data: PQ_ACCOUNT.encodeFunctionData('verify', [dorothy.public, hash, ML_DSA_65, signature]),
+      });
+      expect(gas > 21_000n + 64_640n).to.equal(true, `gas ${gas}`);
+
+      // A contract calling verify: a proxy that STATICCALLs 0x0A00 with its calldata, then
+      // returns the result or reverts with it.
+      const proxyCode = '0x36600060003760006000366000610a005afa3d600060003e601f573d6000fd5b3d6000f3';
+      const init = initCode(proxyCode);
+      const createGas = await context.ethers.estimateGas({ from: dorothy.public, data: init });
+      const create = await ethTx({ to: null, data: init, gasLimit: createGas + extraGas });
+      await sendAndSeal(create);
+      const proxy = ethers.getCreateAddress({ from: dorothy.public, nonce: create.nonce });
+      expect(await context.ethers.getCode(proxy)).to.equal(proxyCode);
+      expect(await verify(dorothy.public, hash, ML_DSA_65, proxy)).to.equal(true);
+      expect(await verify(dorothy.public, ethers.keccak256('0x5678'), ML_DSA_65, proxy)).to.equal(false);
+    });
+
+    // One block of alith ECDSA, dorothy PQ, dorothy ECDSA, dorothy PQ, each calling a counter that
+    // returns and logs its new value: transaction i returns i + 1 only if every earlier one ran.
+    describe('alongside ECDSA transactions, through every transaction RPC', () => {
+      const alith = TEST_CONTROLLERS[0];
+      // PUSH1 0, SLOAD, PUSH1 1, ADD, DUP1, PUSH1 0, SSTORE, PUSH1 0, MSTORE, then LOG0 and RETURN
+      // of that 32-byte word.
+      const COUNTER = '0x6000546001018060005560005260206000a060206000f3';
+      const rpc = (method: string, params: any[] = []) => customWeb3Request(context.web3, method, params) as Promise<any>;
+      const word = (n: number) => ethers.zeroPadValue(ethers.toBeHex(n), 32);
+      const lower = (address: string) => address.toLowerCase();
+      let counter: string;
+      let hashes: string[];
+      let senders: string[];
+      let dorothyNonce: number;
+      let filters: { pending: string, logs: string, blocks: string };
+      let subs: { pending: any, logs: any, heads: any };
+      let block: any;
+      let receipts: any[];
+
+      before('deploy the counter', async function () {
+        this.timeout(60000);
+        const raw = await createTransaction(context, { data: initCode(COUNTER), gas: 200_000 });
+        const { txResults } = await context.createBlock({ transactions: [raw] });
+        counter = lower((await rpc('eth_getTransactionReceipt', [txResults[0]])).contractAddress);
+      });
+
+      after(() => Object.values(subs ?? {}).forEach((sub) => sub.close()));
+
+      it('pending: by hash, eth_pendingTransactions, txpool_*, nonce, pending block, filter, subscription', async function () {
+        this.timeout(60000);
+        // The pool prunes sealed transactions asynchronously, and txpool_status counts them till then.
+        for (let i = 0; i < 50 && (await rpc('txpool_status')).pending !== '0x0'; i++) await sleep(100);
+        filters = {
+          pending: await rpc('eth_newPendingTransactionFilter'),
+          logs: await rpc('eth_newFilter', [{ address: counter }]),
+          blocks: await rpc('eth_newBlockFilter'),
+        };
+        subs = {
+          pending: await subscribe(context, ['newPendingTransactions']),
+          logs: await subscribe(context, ['logs', { address: counter }]),
+          heads: await subscribe(context, ['newHeads']),
+        };
+
+        dorothyNonce = await ethNonce(context, dorothy.public, 'pending');
+        const pq = async (nonce: number) =>
+          pqEthTransaction(await ethTx({ nonce, to: counter, gasLimit: 100_000n + extraGas }), signer);
+        const ecdsa = (who: { public: string, private: string }, nonce?: number) =>
+          createTransaction(context, { from: who.public, privateKey: who.private, to: counter, gas: 100_000, nonce });
+        hashes = [];
+        // One by one, so the pool keeps this order.
+        for (const raw of [
+          await ecdsa(alith),
+          await pq(dorothyNonce),
+          await ecdsa(dorothy, dorothyNonce + 1),
+          await pq(dorothyNonce + 2),
+        ]) hashes.push(await sendRaw(context, raw));
+        senders = [alith.public, dorothy.public, dorothy.public, dorothy.public].map(lower);
+
+        for (const [i, hash] of hashes.entries()) {
+          const tx = await rpc('eth_getTransactionByHash', [hash]);
+          expect([tx.hash, lower(tx.from), tx.blockHash]).to.deep.equal([hash, senders[i], null]);
+        }
+        const pendingTxs = await rpc('eth_pendingTransactions');
+        expect(pendingTxs.map((tx: any) => [tx.hash, lower(tx.from)]))
+          .to.have.deep.members(hashes.map((hash, i) => [hash, senders[i]]));
+
+        expect(await rpc('txpool_status')).to.deep.equal({ pending: '0x4', queued: '0x0' });
+        const content = await rpc('txpool_content');
+        const pooled = (map: any, who: string) =>
+          Object.entries(map).find(([from]) => lower(from) === who)?.[1] as any ?? {};
+        // Keyed by nonce, in no particular order.
+        const dorothyPooled = Object.entries(pooled(content.pending, lower(dorothy.public)))
+          .map(([nonce, tx]: [string, any]) => [Number(nonce), tx.hash, lower(tx.from)])
+          .sort((a: any, b: any) => a[0] - b[0]);
+        expect(dorothyPooled).to.deep.equal(
+          hashes.slice(1).map((hash, i) => [dorothyNonce + i, hash, lower(dorothy.public)]),
+        );
+        expect((Object.values(pooled(content.pending, lower(alith.public)))[0] as any).hash).to.equal(hashes[0]);
+        const inspect = await rpc('txpool_inspect');
+        const dorothyInspect = Object.values(pooled(inspect.pending, lower(dorothy.public))) as string[];
+        expect(dorothyInspect).to.have.lengthOf(3);
+        for (const line of dorothyInspect) expect(lower(line)).to.include(counter);
+
+        expect(await ethNonce(context, dorothy.public, 'pending')).to.equal(dorothyNonce + 3);
+        const pendingBlock = await rpc('eth_getBlockByNumber', ['pending', true]);
+        expect(pendingBlock.transactions.map((tx: any) => [tx.hash, lower(tx.from)]))
+          .to.deep.equal(hashes.map((hash, i) => [hash, senders[i]]));
+        expect(Number(await rpc('eth_getBlockTransactionCountByNumber', ['pending']))).to.equal(4);
+
+        expect(await rpc('eth_getFilterChanges', [filters.pending])).to.have.members(hashes);
+        await waitFor(subs.pending, 4);
+        expect(subs.pending.results).to.have.members(hashes);
+      });
+
+      it('mined: blocks, transactions by index, receipts, logs, filters, subscriptions, fee history', async function () {
+        this.timeout(60000);
+        await context.createBlock();
+        block = await rpc('eth_getBlockByNumber', ['latest', true]);
+        expect(block.transactions.map((tx: any) => [tx.hash, lower(tx.from), tx.type]))
+          .to.deep.equal(hashes.map((hash, i) => [hash, senders[i], i % 2 ? '0x2' : '0x0']));
+        expect(await rpc('eth_getBlockByHash', [block.hash, true])).to.deep.equal(block);
+        expect((await rpc('eth_getBlockByNumber', [block.number, false])).transactions).to.deep.equal(hashes);
+        expect(await rpc('eth_getBlockTransactionCountByNumber', [block.number])).to.equal('0x4');
+        expect(await rpc('eth_getBlockTransactionCountByHash', [block.hash])).to.equal('0x4');
+        for (const [i, tx] of block.transactions.entries()) {
+          const index = ethers.toQuantity(i);
+          expect(await rpc('eth_getTransactionByBlockNumberAndIndex', [block.number, index])).to.deep.equal(tx);
+          expect(await rpc('eth_getTransactionByBlockHashAndIndex', [block.hash, index])).to.deep.equal(tx);
+          expect(await rpc('eth_getTransactionByHash', [tx.hash])).to.deep.equal(tx);
+        }
+
+        receipts = [];
+        for (const hash of hashes) receipts.push(await rpc('eth_getTransactionReceipt', [hash]));
+        let cumulative = 0n;
+        for (const [i, receipt] of receipts.entries()) {
+          cumulative += BigInt(receipt.gasUsed);
+          expect(receipt).to.include({
+            transactionHash: hashes[i], transactionIndex: ethers.toQuantity(i), blockHash: block.hash,
+            status: '0x1', to: counter, cumulativeGasUsed: ethers.toQuantity(cumulative),
+          });
+          expect(lower(receipt.from)).to.equal(senders[i]);
+          expect(receipt.logs.map((log: any) => [log.data, log.logIndex])).to.deep.equal([[word(i + 1), ethers.toQuantity(i)]]);
+        }
+        // The same call (nonzero → nonzero) costs a PQ transaction exactly the extra gas more.
+        expect(BigInt(receipts[1].gasUsed)).to.equal(BigInt(receipts[2].gasUsed) + extraGas);
+        expect(BigInt(receipts[3].gasUsed)).to.equal(BigInt(receipts[2].gasUsed) + extraGas);
+        expect(BigInt(block.gasUsed)).to.equal(cumulative);
+        expect(await rpc('eth_getBlockReceipts', [block.number])).to.deep.equal(receipts);
+
+        const logs = receipts.flatMap((receipt) => receipt.logs);
+        expect(await rpc('eth_getLogs', [{ blockHash: block.hash }])).to.deep.equal(logs);
+        expect(await rpc('eth_getLogs', [{ fromBlock: block.number, toBlock: block.number, address: counter }]))
+          .to.deep.equal(logs);
+        expect(await rpc('eth_getFilterChanges', [filters.logs])).to.deep.equal(logs);
+        expect(await rpc('eth_getFilterLogs', [filters.logs])).to.deep.equal(logs);
+        expect(await rpc('eth_getFilterChanges', [filters.blocks])).to.include(block.hash);
+        await waitFor(subs.logs, 4);
+        expect(subs.logs.results.map((log: any) => log.transactionHash)).to.deep.equal(hashes);
+        await waitFor(subs.heads, 1);
+        expect(subs.heads.results.map((head: any) => head.hash)).to.include(block.hash);
+
+        const history = await rpc('eth_feeHistory', ['0x1', block.number, [50]]);
+        expect(history.gasUsedRatio[0]).to.be.closeTo(Number(cumulative) / Number(block.gasLimit), 1e-9);
+        expect(history.reward[0]).to.have.lengthOf(1);
+        expect(await ethNonce(context, dorothy.public)).to.equal(dorothyNonce + 3);
+      });
+
+      it('debug_*: each transaction is traced after replaying the ones before it, PQ or ECDSA', async function () {
+        this.timeout(60000);
+        const byNumber = await rpc('debug_traceBlockByNumber', [block.number, { tracer: 'callTracer' }]);
+        expect(await rpc('debug_traceBlockByHash', [block.hash, { tracer: 'callTracer' }])).to.deep.equal(byNumber);
+        expect(byNumber.map((trace: any) => trace.txHash)).to.deep.equal(hashes);
+        for (const [i, hash] of hashes.entries()) {
+          const call = await rpc('debug_traceTransaction', [hash, { tracer: 'callTracer' }]);
+          expect(call).to.deep.equal(byNumber[i].result);
+          expect(call).to.include({ from: senders[i], to: counter, output: word(i + 1), gasUsed: receipts[i].gasUsed });
+          const steps = await rpc('debug_traceTransaction', [hash]);
+          expect(steps.returnValue).to.equal(word(i + 1).slice(2));
+          expect(steps.structLogs.map((step: any) => step.op)).to.include.members(['SLOAD', 'SSTORE', 'LOG0', 'RETURN']);
+        }
+      });
+
+      it('trace_*: trace_transaction, trace_block and trace_filter cover PQ and ECDSA transactions', async function () {
+        this.timeout(60000);
+        const traces = [];
+        for (const [i, hash] of hashes.entries()) {
+          const [trace] = await rpc('trace_transaction', [hash]);
+          expect(trace).to.deep.include({ transactionHash: hash, transactionPosition: i, blockHash: block.hash });
+          expect(trace.action).to.include({ from: senders[i], to: counter });
+          expect(trace.result).to.deep.equal({ gasUsed: receipts[i].gasUsed, output: word(i + 1) });
+          traces.push(trace);
+        }
+        expect(await rpc('trace_block', [block.number])).to.deep.equal(traces);
+        const range = { fromBlock: block.number, toBlock: block.number };
+        expect(await rpc('trace_filter', [{ ...range, toAddress: [counter] }])).to.deep.equal(traces);
+        expect(await rpc('trace_filter', [{ ...range, fromAddress: [dorothy.public] }])).to.deep.equal(traces.slice(1));
+      });
+    });
   });
 });

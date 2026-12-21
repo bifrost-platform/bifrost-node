@@ -507,112 +507,328 @@ mod pq_transactions {
 	}
 }
 
-mod evm {
+mod eth_transactions {
 	use super::*;
-	use crate::Event;
-	use frame_support::{dispatch::Pays, traits::Get, weights::RuntimeDbWeight};
+	use crate::{eth, Call};
+	use ethereum::{
+		eip1559::TransactionSignature, EIP1559Transaction, TransactionAction, TransactionV3,
+	};
+	use frame_support::dispatch::GetDispatchInfo;
+	use pallet_evm::{GasWeightMapping, TransactionValidationError};
+	use parity_scale_codec::Encode;
 	use sp_core::{H160, U256};
+	use sp_runtime::{
+		traits::Dispatchable,
+		transaction_validity::{InvalidTransaction, TransactionValidityError},
+	};
 
-	/// Init code that deploys the one-byte contract `STOP`.
-	const INIT: [u8; 10] = [0x60, 0x00, 0x60, 0x00, 0x53, 0x60, 0x01, 0x60, 0x00, 0xf3];
+	/// The design's `txExtraGas`: verify weight / 6,250 ps per gas + 16 gas per signature byte.
+	const ML_EXTRA_GAS: u64 = 64_640 + 52_944;
+	const SLH_EXTRA_GAS: u64 = 174_880 + 259_584;
+	const GAS_LIMIT: u64 = 200_000;
+	const VALUE: u64 = 1_000;
 
-	fn register_alice() {
-		assert_ok!(register(ALICE, vec![new_key(ALICE, &TestKey::ml(1), Routine)]));
+	fn h160(who: AccountId) -> H160 {
+		who.into()
 	}
 
-	fn call_from(who: AccountId, max_fee_per_gas: U256) -> DispatchResultWithPostInfo {
-		PqAccount::evm_call(
-			RuntimeOrigin::signed(who),
-			H160::repeat_byte(9),
-			vec![],
-			U256::zero(),
-			100_000,
-			max_fee_per_gas,
-			None,
-			vec![],
-		)
+	fn transfer(from: AccountId, scheme: PqScheme) -> EIP1559Transaction {
+		EIP1559Transaction {
+			chain_id: CHAIN_ID,
+			nonce: U256::zero(),
+			max_priority_fee_per_gas: U256::zero(),
+			max_fee_per_gas: GAS_PRICE.into(),
+			gas_limit: GAS_LIMIT.into(),
+			action: TransactionAction::Call(h160(BOB)),
+			value: VALUE.into(),
+			input: vec![],
+			access_list: vec![],
+			signature: eth::record_signature(scheme, h160(from)),
+		}
 	}
 
-	#[test]
-	fn creates_and_calls_a_contract_from_the_signer() {
-		new_test_ext().execute_with(|| {
-			register_alice();
-			let balance = Balances::free_balance(ALICE);
-			let info = PqAccount::evm_create(
-				RuntimeOrigin::signed(ALICE),
-				INIT.to_vec(),
-				U256::zero(),
-				100_000,
-				GAS_PRICE.into(),
-				None,
-				vec![],
-			)
+	/// Signs `tx` with `key` as a wallet does, and turns the envelope into the call the node
+	/// submits.
+	fn signed(tx: EIP1559Transaction, from: AccountId, key: &TestKey) -> Call<Test> {
+		let (from, scheme) = (h160(from), key.scheme());
+		let sig = key.sign(&eth::signing_message(&tx, from, scheme));
+		let (transaction, signature) =
+			eth::decode_envelope(&eth::encode_envelope(&tx, from, scheme, &sig)).unwrap();
+		Call::transact { transaction, signature }
+	}
+
+	/// A correctly sized signature that does not verify, for checks that come before the verify.
+	fn unsigned(tx: EIP1559Transaction, scheme: PqScheme) -> Call<Test> {
+		let signature = vec![0u8; scheme.signature_len()].try_into().unwrap();
+		Call::transact { transaction: tx, signature }
+	}
+
+	fn check(call: &Call<Test>) -> Result<H160, TransactionValidityError> {
+		call.check_self_contained().unwrap()
+	}
+
+	fn custom(error: TransactionValidationError) -> TransactionValidityError {
+		InvalidTransaction::Custom(error as u8).into()
+	}
+
+	/// Checks, pre-dispatches and dispatches `call` as a block does a self-contained extrinsic.
+	fn apply(call: Call<Test>) -> DispatchResultWithPostInfo {
+		let from = check(&call).unwrap();
+		let call = RuntimeCall::from(call);
+		let RuntimeCall::PqAccount(inner) = &call else { unreachable!() };
+		inner
+			.pre_dispatch_self_contained(&from, &call.get_dispatch_info(), 0)
+			.unwrap()
 			.unwrap();
-			assert_eq!(info.pays_fee, Pays::Yes);
-			let Some(Event::EvmCreated { account, address, succeeded }) =
-				System::events().into_iter().rev().find_map(|r| match r.event {
-					RuntimeEvent::PqAccount(e @ Event::EvmCreated { .. }) => Some(e),
-					_ => None,
-				})
-			else {
-				panic!("no EvmCreated event");
-			};
-			assert_eq!((account, succeeded), (ALICE, true));
-			assert_eq!(pallet_evm::AccountCodes::<Test>::get(address), vec![0x00]);
-			// The EVM bumped the nonce and charged gas.
+		call.dispatch(pallet_ethereum::RawOrigin::EthereumTransaction(from).into())
+	}
+
+	fn register_ml(who: AccountId) -> TestKey {
+		let key = TestKey::ml(1);
+		assert_ok!(register(who, vec![new_key(who, &key, Routine)]));
+		key
+	}
+
+	#[test]
+	fn extra_gas_pays_for_the_verify_and_the_signature_bytes() {
+		new_test_ext().execute_with(|| {
+			assert_eq!(PqAccount::tx_extra_gas(MlDsa65), ML_EXTRA_GAS);
+			assert_eq!(PqAccount::tx_extra_gas(SlhDsaSha2_192s), SLH_EXTRA_GAS);
+			let config = PqAccount::evm_config(MlDsa65);
+			assert_eq!(config.gas_transaction_call, 21_000 + ML_EXTRA_GAS);
+			assert_eq!(config.gas_transaction_create, 53_000 + ML_EXTRA_GAS);
+		});
+	}
+
+	#[test]
+	fn envelope_and_record_layout() {
+		let key = TestKey::ml(1);
+		let tx = transfer(ALICE, MlDsa65);
+		let sig = key.sign(&eth::signing_message(&tx, h160(ALICE), MlDsa65));
+		let envelope = eth::encode_envelope(&tx, h160(ALICE), MlDsa65, &sig);
+		assert_eq!(envelope[0], 0x50);
+
+		let (record, signature) = eth::decode_envelope(&envelope).unwrap();
+		assert_eq!(record, tx);
+		assert_eq!(signature.to_vec(), sig);
+
+		// v = 0, r = "bifrost-pq1" ‖ scheme id ‖ from, s = 1.
+		let r = record.signature.r().as_bytes();
+		assert_eq!([&r[..11], &r[11..12], &r[12..]], [b"bifrost-pq1", &[1][..], &ALICE.0[..]]);
+		assert_eq!(*record.signature.s(), H256::from_low_u64_be(1));
+		assert!(!record.signature.odd_y_parity());
+		assert_eq!(eth::record_sender(&record), Some((h160(ALICE), MlDsa65)));
+
+		// The record is a standard EIP-1559 transaction, and its hash the transaction hash.
+		let record = TransactionV3::EIP1559(record);
+		let bytes = ethereum::EnvelopedEncodable::encode(&record);
+		assert_eq!(bytes[0], 2);
+		let decoded: TransactionV3 = ethereum::EnvelopedDecodable::decode(&bytes).unwrap();
+		assert_eq!(decoded.hash(), record.hash());
+		assert!(PqAccount::is_pq_record(&decoded));
+
+		// Malformed envelopes.
+		assert!(eth::decode_envelope(&[&[0x02], &envelope[1..]].concat()).is_none());
+		assert!(eth::decode_envelope(&[&envelope[..], &[0]].concat()).is_none());
+		assert!(eth::decode_envelope(&envelope[..envelope.len() - 1]).is_none());
+		assert!(eth::decode_envelope(&[]).is_none());
+
+		// Another scheme id, `s` or `v` is not a PQ record.
+		let mut other_scheme = tx.signature.r().0;
+		other_scheme[11] = 9;
+		let one = H256::from_low_u64_be(1);
+		for (odd_y_parity, r, s) in [
+			(false, H256(other_scheme), one),
+			(false, *tx.signature.r(), H256::from_low_u64_be(2)),
+			(true, *tx.signature.r(), one),
+		] {
+			let signature = TransactionSignature::new(odd_y_parity, r, s).unwrap();
+			let other = EIP1559Transaction { signature, ..tx.clone() };
+			assert_eq!(eth::record_sender(&other), None);
+		}
+	}
+
+	#[test]
+	fn a_routine_key_sends_an_ethereum_transaction() {
+		new_test_ext().execute_with(|| {
+			let key = register_ml(ALICE);
+			let (alice_before, bob_before) =
+				(Balances::free_balance(ALICE), Balances::free_balance(BOB));
+			let call = signed(transfer(ALICE, MlDsa65), ALICE, &key);
+			let record = call.ethereum_transaction().unwrap();
+
+			// Weighed by its gas limit, like an Ethereum transaction.
+			let info = RuntimeCall::from(call.clone()).get_dispatch_info();
+			assert_eq!(
+				info.call_weight,
+				<Test as pallet_evm::Config>::GasWeightMapping::gas_to_weight(GAS_LIMIT, true)
+			);
+
+			// The pool tags it by (sender, nonce), as an Ethereum transaction.
+			assert_eq!(check(&call), Ok(h160(ALICE)));
+			let valid = call.validate_self_contained(&h160(ALICE), &info, 0).unwrap().unwrap();
+			assert_eq!(valid.provides, vec![(h160(ALICE), U256::zero()).encode()]);
+
+			assert_ok!(apply(call));
+
+			// In the EVM block: the record, its sender, and the extra gas in gasUsed.
+			let (tx, status, receipt) = pallet_ethereum::Pending::<Test>::get(0).unwrap();
+			assert_eq!(tx, record);
+			assert_eq!((status.from, status.transaction_hash), (h160(ALICE), record.hash()));
+			let ethereum::ReceiptV4::EIP1559(receipt) = receipt else { panic!("not EIP-1559") };
+			let used = 21_000 + ML_EXTRA_GAS;
+			assert_eq!((receipt.status_code, receipt.used_gas), (1, used.into()));
+			assert_eq!(Balances::free_balance(ALICE), alice_before - used * GAS_PRICE - VALUE);
+			assert_eq!(Balances::free_balance(BOB), bob_before + VALUE);
 			assert_eq!(System::account_nonce(ALICE), 1);
-			let used = balance - Balances::free_balance(ALICE);
-			assert!(used > 50_000 && used < 100_000, "gas fee {used}");
 
-			assert_ok!(PqAccount::evm_call(
-				RuntimeOrigin::signed(ALICE),
-				address,
-				vec![],
-				U256::zero(),
-				100_000,
-				GAS_PRICE.into(),
-				None,
-				vec![],
+			// The same transaction again is stale.
+			let replay = signed(transfer(ALICE, MlDsa65), ALICE, &key);
+			assert_eq!(check(&replay), Err(InvalidTransaction::Stale.into()));
+		});
+	}
+
+	#[test]
+	fn cheap_checks_come_before_the_verify() {
+		new_test_ext().execute_with(|| {
+			let tx = || transfer(ALICE, MlDsa65);
+			// Not registered.
+			assert_eq!(check(&unsigned(tx(), MlDsa65)), Err(InvalidTransaction::BadSigner.into()));
+
+			let ml = TestKey::ml(1);
+			let slh = TestKey::slh(2);
+			assert_ok!(register(
+				ALICE,
+				vec![new_key(ALICE, &ml, Routine), new_key(ALICE, &slh, Recovery)]
 			));
-			System::assert_last_event(
-				Event::EvmCalled { account: ALICE, target: address, succeeded: true }.into(),
-			);
-			assert_eq!(System::account_nonce(ALICE), 2);
+			// Every call below carries a signature that does not verify, so each error shows
+			// that its check runs first.
+			let cases = [
+				(
+					EIP1559Transaction { chain_id: 1, ..tx() },
+					MlDsa65,
+					custom(TransactionValidationError::InvalidChainId),
+				),
+				// A Recovery key does not sign transactions.
+				(
+					transfer(ALICE, SlhDsaSha2_192s),
+					SlhDsaSha2_192s,
+					InvalidTransaction::BadSigner.into(),
+				),
+				(
+					EIP1559Transaction { value: U256::from(1_000_000), ..tx() },
+					MlDsa65,
+					InvalidTransaction::Payment.into(),
+				),
+				(
+					EIP1559Transaction { gas_limit: (21_000 + ML_EXTRA_GAS - 1).into(), ..tx() },
+					MlDsa65,
+					custom(TransactionValidationError::GasLimitTooLow),
+				),
+				(tx(), MlDsa65, custom(TransactionValidationError::InvalidSignature)),
+			];
+			for (tx, scheme, error) in cases {
+				assert_eq!(check(&unsigned(tx, scheme)), Err(error));
+			}
+			let short = Call::<Test>::transact {
+				transaction: tx(),
+				signature: vec![0; 10].try_into().unwrap(),
+			};
+			assert_eq!(check(&short), Err(custom(TransactionValidationError::InvalidSignature)));
+
+			System::inc_account_nonce(ALICE);
+			assert_eq!(check(&unsigned(tx(), MlDsa65)), Err(InvalidTransaction::Stale.into()));
+
+			assert_ok!(PqAccount::set_scheme_status(RuntimeOrigin::root(), MlDsa65, false));
+			let next = EIP1559Transaction { nonce: 1.into(), ..tx() };
+			assert_eq!(check(&signed(next, ALICE, &ml)), Err(InvalidTransaction::BadSigner.into()));
 		});
 	}
 
 	#[test]
-	fn a_runner_error_fails_the_call() {
+	fn the_signature_covers_every_field() {
 		new_test_ext().execute_with(|| {
-			register_alice();
-			// The gas price is below the base fee.
-			let result = call_from(ALICE, U256::zero());
-			assert_eq!(result.unwrap_err().post_info.pays_fee, Pays::Yes);
-			assert_eq!(System::account_nonce(ALICE), 0);
+			let key = register_ml(ALICE);
+			let call = signed(transfer(ALICE, MlDsa65), ALICE, &key);
+			assert_ok!(check(&call));
+			let Call::transact { transaction, signature } = call else { unreachable!() };
+			let tampered = [
+				EIP1559Transaction { value: (VALUE + 1).into(), ..transaction.clone() },
+				EIP1559Transaction { action: TransactionAction::Create, ..transaction.clone() },
+				EIP1559Transaction { input: vec![1], ..transaction.clone() },
+			];
+			for transaction in tampered {
+				let call = Call::<Test>::transact { transaction, signature: signature.clone() };
+				assert_eq!(check(&call), Err(custom(TransactionValidationError::InvalidSignature)));
+			}
+			// A record that does not name a PQ sender.
+			let ecdsa_signature =
+				TransactionSignature::new(false, H256::repeat_byte(1), H256::repeat_byte(1))
+					.unwrap();
+			let ecdsa = EIP1559Transaction { signature: ecdsa_signature, ..transaction };
+			let call = Call::<Test>::transact { transaction: ecdsa, signature };
+			assert_eq!(check(&call), Err(custom(TransactionValidationError::InvalidSignature)));
 		});
 	}
 
 	#[test]
-	fn an_account_without_pq_keys_cannot_call_the_evm() {
+	fn validation_checks_the_exact_intrinsic_gas_with_the_extra() {
 		new_test_ext().execute_with(|| {
-			let error = call_from(BOB, GAS_PRICE.into()).unwrap_err();
-			assert_eq!(error.error, Error::<Test>::NotPqAccount.into());
-			// Only the check's weight is used, not the gas limit's.
-			let check =
-				<<Test as frame_system::Config>::DbWeight as Get<RuntimeDbWeight>>::get().reads(1);
-			assert_eq!(error.post_info.actual_weight, Some(check));
-			assert_eq!(System::account_nonce(BOB), 0);
-
-			let created = PqAccount::evm_create(
-				RuntimeOrigin::signed(BOB),
-				INIT.to_vec(),
-				U256::zero(),
-				100_000,
-				GAS_PRICE.into(),
-				None,
-				vec![],
+			let key = register_ml(ALICE);
+			// 100 non-zero data bytes cost 1,600 gas, which the precheck's lower bound leaves out.
+			let tx = EIP1559Transaction {
+				input: vec![1; 100],
+				gas_limit: (21_000 + ML_EXTRA_GAS + 100).into(),
+				..transfer(ALICE, MlDsa65)
+			};
+			let call = signed(tx, ALICE, &key);
+			assert_ok!(check(&call));
+			let info = RuntimeCall::from(call.clone()).get_dispatch_info();
+			let gas_too_low = Some(Err(custom(TransactionValidationError::GasLimitTooLow)));
+			assert_eq!(call.validate_self_contained(&h160(ALICE), &info, 0), gas_too_low);
+			assert_eq!(
+				call.pre_dispatch_self_contained(&h160(ALICE), &info, 0),
+				gas_too_low.map(|r| r.map(|_| ()))
 			);
-			assert_eq!(created.unwrap_err().error, Error::<Test>::NotPqAccount.into());
+		});
+	}
+
+	#[test]
+	fn transact_needs_its_senders_ethereum_origin() {
+		new_test_ext().execute_with(|| {
+			let key = register_ml(ALICE);
+			let call = RuntimeCall::from(signed(transfer(ALICE, MlDsa65), ALICE, &key));
+			for origin in [
+				RuntimeOrigin::signed(ALICE),
+				pallet_ethereum::RawOrigin::EthereumTransaction(h160(BOB)).into(),
+			] {
+				assert_eq!(
+					call.clone().dispatch(origin).unwrap_err().error,
+					DispatchError::BadOrigin
+				);
+			}
+			assert!(pallet_ethereum::Pending::<Test>::get(0).is_none());
+		});
+	}
+
+	#[test]
+	fn verify_message_accepts_only_an_enabled_routine_key() {
+		new_test_ext().execute_with(|| {
+			let ml = TestKey::ml(1);
+			let slh = TestKey::slh(2);
+			assert_ok!(register(
+				ALICE,
+				vec![new_key(ALICE, &ml, Routine), new_key(ALICE, &slh, Recovery)]
+			));
+			let hash = [7u8; 32];
+			let msg = [eth::MSG_DOMAIN, &hash].concat();
+			let ml_sig = ml.sign(&msg);
+			assert!(PqAccount::verify_message(&ALICE, &hash, MlDsa65, &ml_sig));
+			assert!(!PqAccount::verify_message(&ALICE, &[8; 32], MlDsa65, &ml_sig));
+			assert!(!PqAccount::verify_message(&BOB, &hash, MlDsa65, &ml_sig));
+			assert!(!PqAccount::verify_message(&ALICE, &hash, SlhDsaSha2_192s, &slh.sign(&msg)));
+			assert_ok!(PqAccount::set_scheme_status(RuntimeOrigin::root(), MlDsa65, false));
+			assert!(!PqAccount::verify_message(&ALICE, &hash, MlDsa65, &ml_sig));
 		});
 	}
 }

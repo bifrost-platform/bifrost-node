@@ -27,15 +27,19 @@
 //!   (version 1, extrinsic v5 general transactions). It verifies the PQ signature and makes the
 //!   account the signed origin, so any call can be sent; existing ECDSA (v4 signed) transactions
 //!   are unchanged.
-//! - [`Pallet::evm_call`] and [`Pallet::evm_create`] run the EVM from the signer's address, so a
-//!   PQ-signed transaction can use contracts until Ethereum has a PQ transaction type. They serve
-//!   only accounts with PQ keys, as their EVM calls are not visible to the Ethereum RPC.
+//! - [`Pallet::transact`] carries a PQ-signed Ethereum transaction sent through
+//!   `eth_sendRawTransaction` (see [`eth`]). It is self-contained like `pallet_ethereum`'s
+//!   `transact`: it runs through the same pool and block checks and lands in the EVM block with its
+//!   receipt and logs. Its extra intrinsic gas ([`Pallet::tx_extra_gas`]) pays for the signature
+//!   verify and size.
 //!
-//! Design: "Pluggable Post-Quantum Signatures" (Phases 1 and 2).
+//! Design: "Pluggable Post-Quantum Signatures" (Phases 1 and 2) and "PQ transactions over the
+//! Ethereum RPC".
 
 extern crate alloc;
 
 mod crypto;
+pub mod eth;
 mod extension;
 pub mod weights;
 
@@ -53,8 +57,9 @@ pub use pallet::*;
 pub use weights::WeightInfo;
 
 use alloc::vec::Vec;
+use ethereum::{EIP1559Transaction, TransactionAction, TransactionV3};
 use frame_support::{
-	dispatch::{Pays, PostDispatchInfo},
+	dispatch::{DispatchInfo, PostDispatchInfo},
 	pallet_prelude::*,
 	traits::{
 		fungible::{Balanced, Credit, Inspect},
@@ -62,14 +67,15 @@ use frame_support::{
 		OnUnbalanced,
 	},
 };
-use frame_system::pallet_prelude::*;
-use pallet_evm::{ExecutionInfo, ExitReason, GasWeightMapping, Runner, RunnerError};
+use frame_system::{pallet_prelude::*, CheckWeight};
+use pallet_evm::{GasWeightMapping, TransactionValidationError};
 use parity_scale_codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
 use scale_info::TypeInfo;
 use sp_core::{H160, H256, U256};
 use sp_runtime::{
-	traits::{Saturating, UniqueSaturatedInto, Zero},
-	DispatchErrorWithPostInfo, SaturatedConversion,
+	traits::{DispatchInfoOf, Dispatchable, Saturating, UniqueSaturatedInto, Zero},
+	transaction_validity::TransactionValidity,
+	SaturatedConversion,
 };
 
 /// Most keys one account can hold (at most one per scheme).
@@ -80,6 +86,8 @@ pub const MAX_PQ_PUBLIC_KEY_LEN: u32 = 1_952;
 pub const MAX_PQ_SIGNATURE_LEN: u32 = 16_224;
 /// Most schemes governance can disable at once.
 pub const MAX_DISABLED_SCHEMES: u32 = 16;
+/// Gas per byte of PQ signature in [`Pallet::tx_extra_gas`]: calldata's non-zero-byte price.
+pub const SIGNATURE_GAS_PER_BYTE: u64 = 16;
 
 /// Domain tag of the proof-of-possession message.
 pub const POP_DOMAIN: &[u8] = b"bifrost/pq-account/pop/v1";
@@ -220,9 +228,12 @@ pub mod pallet {
 	pub type BalanceOf<T> =
 		<<T as Config>::Currency as Inspect<<T as frame_system::Config>::AccountId>>::Balance;
 
-	/// `pallet_evm` and an `AccountId` that is its address serve `evm_call` and `evm_create`.
+	/// `pallet_ethereum` checks and applies [`Pallet::transact`]'s block record, whose sender
+	/// (an H160) is the account.
 	#[pallet::config]
-	pub trait Config: frame_system::Config<AccountId: Into<H160>> + pallet_evm::Config {
+	pub trait Config:
+		frame_system::Config<AccountId: From<H160>> + pallet_ethereum::Config
+	{
 		/// Pays the storage charge of the native calls.
 		type Currency: Balanced<Self::AccountId>;
 
@@ -235,6 +246,10 @@ pub mod pallet {
 
 		/// May turn schemes off and on. Wire to root.
 		type GovernanceOrigin: EnsureOrigin<Self::RuntimeOrigin>;
+
+		/// The origin a self-contained [`Pallet::transact`] is dispatched with. Wire to
+		/// `pallet_ethereum::EnsureEthereumTransaction`.
+		type EthereumOrigin: EnsureOrigin<Self::RuntimeOrigin, Success = H160>;
 
 		type WeightInfo: WeightInfo;
 	}
@@ -273,19 +288,6 @@ pub mod pallet {
 		PqKeyRemoved {
 			account: T::AccountId,
 			scheme: PqScheme,
-		},
-		/// `evm_call` ran. `succeeded` is false when the EVM reverted or failed; gas is still
-		/// charged.
-		EvmCalled {
-			account: T::AccountId,
-			target: H160,
-			succeeded: bool,
-		},
-		/// `evm_create` ran. `address` is the contract's address, also when creation failed.
-		EvmCreated {
-			account: T::AccountId,
-			address: H160,
-			succeeded: bool,
 		},
 		SchemeStatusChanged {
 			scheme: PqScheme,
@@ -327,8 +329,6 @@ pub mod pallet {
 		NonceOverflow,
 		/// `DisabledSchemes` is full.
 		TooManyDisabledSchemes,
-		/// Only an account with PQ keys may call the EVM through `evm_call` and `evm_create`.
-		NotPqAccount,
 	}
 
 	#[pallet::call]
@@ -429,85 +429,32 @@ pub mod pallet {
 			Ok(())
 		}
 
-		/// Calls `target` in the EVM from the signer's address, as an Ethereum transaction
-		/// would: the EVM charges `gas_limit × gas price` up front and refunds the unused gas.
-		/// The extrinsic still pays its own length and weight fee. It is not visible to the
-		/// Ethereum RPC, so only an account with PQ keys may use it; others send Ethereum
-		/// transactions.
-		///
-		/// It uses two account nonces: the extrinsic's (`CheckNonce`) and the EVM's.
+		/// A PQ-signed Ethereum transaction (see [`eth`]): `transaction` is its block record and
+		/// `signature` the PQ signature over [`eth::signing_message`]. Only self-contained: the
+		/// signature is verified before dispatch, and `pallet_ethereum` applies the record with
+		/// [`Pallet::tx_extra_gas`] added to the intrinsic gas. Fees and the nonce are taken in
+		/// the EVM, as for any Ethereum transaction.
 		#[pallet::call_index(4)]
-		#[pallet::weight(Pallet::<T>::evm_weight(*gas_limit))]
-		pub fn evm_call(
+		#[pallet::weight(<T as pallet_evm::Config>::GasWeightMapping::gas_to_weight(
+			transaction.gas_limit.unique_saturated_into(),
+			true,
+		))]
+		pub fn transact(
 			origin: OriginFor<T>,
-			target: H160,
-			input: Vec<u8>,
-			value: U256,
-			gas_limit: u64,
-			max_fee_per_gas: U256,
-			max_priority_fee_per_gas: Option<U256>,
-			access_list: Vec<(H160, Vec<H256>)>,
+			transaction: EIP1559Transaction,
+			// Verified in `check_self_contained`; kept here as the transaction's signature.
+			_signature: PqSignature,
 		) -> DispatchResultWithPostInfo {
-			let who = ensure_signed(origin)?;
-			Self::ensure_pq_account(&who)?;
-			let result = <T as pallet_evm::Config>::Runner::call(
-				who.clone().into(),
-				target,
-				input,
-				value,
-				gas_limit,
-				Some(max_fee_per_gas),
-				max_priority_fee_per_gas,
-				None,
-				access_list,
-				Vec::new(),
-				true,
-				true,
-				None,
-				None,
-				None,
-				<T as pallet_evm::Config>::config(),
-			);
-			let (succeeded, _, post_info) = Self::evm_outcome(result)?;
-			Self::deposit_event(Event::EvmCalled { account: who, target, succeeded });
-			Ok(post_info)
-		}
-
-		/// Creates a contract from `init` in the EVM from the signer's address, as an Ethereum
-		/// transaction would. Fees and nonces as in [`Self::evm_call`]; the address derives from
-		/// the account's nonce after `CheckNonce`, and is in [`Event::EvmCreated`].
-		#[pallet::call_index(5)]
-		#[pallet::weight(Pallet::<T>::evm_weight(*gas_limit))]
-		pub fn evm_create(
-			origin: OriginFor<T>,
-			init: Vec<u8>,
-			value: U256,
-			gas_limit: u64,
-			max_fee_per_gas: U256,
-			max_priority_fee_per_gas: Option<U256>,
-			access_list: Vec<(H160, Vec<H256>)>,
-		) -> DispatchResultWithPostInfo {
-			let who = ensure_signed(origin)?;
-			Self::ensure_pq_account(&who)?;
-			let result = <T as pallet_evm::Config>::Runner::create(
-				who.clone().into(),
-				init,
-				value,
-				gas_limit,
-				Some(max_fee_per_gas),
-				max_priority_fee_per_gas,
-				None,
-				access_list,
-				Vec::new(),
-				true,
-				true,
-				None,
-				None,
-				<T as pallet_evm::Config>::config(),
-			);
-			let (succeeded, address, post_info) = Self::evm_outcome(result)?;
-			Self::deposit_event(Event::EvmCreated { account: who, address, succeeded });
-			Ok(post_info)
+			let source = T::EthereumOrigin::ensure_origin(origin)?;
+			let scheme = match eth::record_sender(&transaction) {
+				Some((from, scheme)) if from == source => scheme,
+				_ => return Err(DispatchError::BadOrigin.into()),
+			};
+			pallet_ethereum::Pallet::<T>::apply_transaction_with_config(
+				source,
+				TransactionV3::EIP1559(transaction),
+				Self::evm_config(scheme),
+			)
 		}
 	}
 
@@ -753,60 +700,114 @@ pub mod pallet {
 			Ok(())
 		}
 
-		/// Weight of `evm_call` and `evm_create`: the gas limit's, plus the PQ account check.
-		fn evm_weight(gas_limit: u64) -> Weight {
-			<T as pallet_evm::Config>::GasWeightMapping::gas_to_weight(gas_limit, true)
-				.saturating_add(T::DbWeight::get().reads(1))
+		/// Gas a PQ transaction of `scheme` pays on top of an Ethereum transaction's intrinsic
+		/// gas: the signature verify's weight in gas, plus [`SIGNATURE_GAS_PER_BYTE`] per
+		/// signature byte. Reads no storage. It is not refunded and shows in the receipt's
+		/// `gasUsed`.
+		pub fn tx_extra_gas(scheme: PqScheme) -> u64 {
+			let verify = <T as Config>::WeightInfo::verify_pq_signature(slh_count([scheme]));
+			<T as pallet_evm::Config>::GasWeightMapping::weight_to_gas(verify)
+				.saturating_add(SIGNATURE_GAS_PER_BYTE * scheme.signature_len() as u64)
 		}
 
-		/// Fails with only the check's weight, so the gas limit's weight is not taken from the
-		/// block.
-		fn ensure_pq_account(
-			who: &T::AccountId,
-		) -> Result<(), DispatchErrorWithPostInfo<PostDispatchInfo>> {
-			if PqAccountOf::<T>::contains_key(who) {
-				return Ok(());
-			}
-			Err(DispatchErrorWithPostInfo {
-				post_info: PostDispatchInfo {
-					actual_weight: Some(T::DbWeight::get().reads(1)),
-					pays_fee: Pays::Yes,
-				},
-				error: Error::<T>::NotPqAccount.into(),
-			})
+		/// The EVM config of a PQ transaction of `scheme`: [`Self::tx_extra_gas`] is added to the
+		/// intrinsic gas, so the gas limit checks and the receipt include it.
+		pub fn evm_config(scheme: PqScheme) -> pallet_evm::EvmConfig {
+			let mut config = <T as pallet_evm::Config>::config().clone();
+			let extra = Self::tx_extra_gas(scheme);
+			config.gas_transaction_call = config.gas_transaction_call.saturating_add(extra);
+			config.gas_transaction_create = config.gas_transaction_create.saturating_add(extra);
+			config
 		}
 
-		/// Turns a runner result into the call's result, as `pallet_evm::call` does, except that
-		/// the extrinsic pays (`Pays::Yes`): its length fee covers the PQ signature. The weight
-		/// fee charges the EVM's weight a second time, which is negligible next to the gas fee.
-		fn evm_outcome<V, E: Into<DispatchError>>(
-			result: Result<ExecutionInfo<V>, RunnerError<E>>,
-		) -> Result<(bool, V, PostDispatchInfo), DispatchErrorWithPostInfo<PostDispatchInfo>>
-		{
-			let check = T::DbWeight::get().reads(1);
-			let info = result.map_err(|e| DispatchErrorWithPostInfo {
-				post_info: PostDispatchInfo {
-					actual_weight: Some(e.weight.saturating_add(check)),
-					pays_fee: Pays::Yes,
-				},
-				error: e.error.into(),
-			})?;
-			let mut weight = <T as pallet_evm::Config>::GasWeightMapping::gas_to_weight(
-				info.used_gas.standard.unique_saturated_into(),
-				true,
-			);
-			if let Some(proof_size) = info.weight_info.and_then(|w| w.proof_size_usage) {
-				*weight.proof_size_mut() = proof_size;
+		/// Checks a PQ transaction's block record and signature and returns its sender. The
+		/// checks before the verify are cheap and cover a sender without an enabled Routine key,
+		/// a stale nonce, too little balance or too little gas, so such a transaction cannot
+		/// make the node verify. Errors match `pallet_ethereum`'s: a bad signature is its
+		/// `InvalidSignature` ("invalid sender"); a sender without such a key is `BadSigner`, as a
+		/// blocked one is.
+		pub fn check_transaction(
+			transaction: &EIP1559Transaction,
+			signature: &[u8],
+		) -> Result<H160, TransactionValidityError> {
+			let invalid_signature =
+				InvalidTransaction::Custom(TransactionValidationError::InvalidSignature as u8);
+			let (from, scheme) = eth::record_sender(transaction).ok_or(invalid_signature)?;
+			if transaction.chain_id != <T as pallet_evm::Config>::ChainId::get() {
+				return Err(InvalidTransaction::Custom(
+					TransactionValidationError::InvalidChainId as u8,
+				)
+				.into());
 			}
-			let succeeded = matches!(info.exit_reason, ExitReason::Succeed(_));
-			Ok((
-				succeeded,
-				info.value,
-				PostDispatchInfo {
-					actual_weight: Some(weight.saturating_add(check)),
-					pays_fee: Pays::Yes,
-				},
-			))
+			let who = T::AccountId::from(from);
+			let routine = PqAccountOf::<T>::get(&who).and_then(|h| h.role_of(scheme)) ==
+				Some(KeyRole::Routine);
+			if !routine || DisabledSchemes::<T>::get().contains(&scheme) {
+				return Err(InvalidTransaction::BadSigner.into());
+			}
+			if signature.len() != scheme.signature_len() {
+				return Err(invalid_signature.into());
+			}
+			let (account, _) = pallet_evm::Pallet::<T>::account_basic(&from);
+			if transaction.nonce < account.nonce {
+				return Err(InvalidTransaction::Stale.into());
+			}
+			let cost = transaction
+				.gas_limit
+				.saturating_mul(transaction.max_fee_per_gas)
+				.saturating_add(transaction.value);
+			if account.balance < cost {
+				return Err(InvalidTransaction::Payment.into());
+			}
+			// A lower bound only: validation then checks the exact intrinsic gas (data, access
+			// list) with `evm_config`.
+			let config = <T as pallet_evm::Config>::config();
+			let base = match transaction.action {
+				TransactionAction::Call(_) => config.gas_transaction_call,
+				TransactionAction::Create => config.gas_transaction_create,
+			};
+			if transaction.gas_limit < U256::from(base.saturating_add(Self::tx_extra_gas(scheme))) {
+				return Err(InvalidTransaction::Custom(
+					TransactionValidationError::GasLimitTooLow as u8,
+				)
+				.into());
+			}
+			let public =
+				PqPublicKeyOf::<T>::get(&who, scheme).ok_or(InvalidTransaction::BadSigner)?;
+			let msg = eth::signing_message(transaction, from, scheme);
+			if !scheme.verify(&public, &msg, signature) {
+				return Err(invalid_signature.into());
+			}
+			Ok(from)
+		}
+
+		/// Whether `signature` is by `signer`'s enabled Routine key of `scheme` over
+		/// `MSG_DOMAIN ‖ hash`. False, not an error, for any failure. Weighs
+		/// `verify_pq_signature`.
+		pub fn verify_message(
+			signer: &T::AccountId,
+			hash: &[u8; 32],
+			scheme: PqScheme,
+			signature: &[u8],
+		) -> bool {
+			let routine = PqAccountOf::<T>::get(signer).and_then(|h| h.role_of(scheme)) ==
+				Some(KeyRole::Routine);
+			if !routine ||
+				DisabledSchemes::<T>::get().contains(&scheme) ||
+				signature.len() != scheme.signature_len()
+			{
+				return false;
+			}
+			let Some(public) = PqPublicKeyOf::<T>::get(signer, scheme) else { return false };
+			let mut msg = eth::MSG_DOMAIN.to_vec();
+			msg.extend_from_slice(hash);
+			scheme.verify(&public, &msg, signature)
+		}
+
+		/// Whether `transaction` carries a PQ transaction's record signature. The runtime refuses
+		/// such an Ethereum transaction, so a record with it is always a PQ transaction.
+		pub fn is_pq_record(transaction: &TransactionV3) -> bool {
+			eth::pq_sender(transaction).is_some()
 		}
 
 		pub(crate) fn charge_storage(who: &T::AccountId, bytes: u64) -> DispatchResult {
@@ -826,6 +827,90 @@ pub mod pallet {
 			T::OnStorageCharge::on_unbalanceds(core::iter::once(credit));
 			Ok(())
 		}
+	}
+}
+
+/// The self-contained hooks of [`Call::transact`], as `pallet_ethereum` has for its `transact`.
+/// The runtime's `SelfContainedCall` calls them; it adds its own checks (blocklist, call filter).
+impl<T: Config + Send + Sync> Call<T>
+where
+	T::RuntimeCall: Dispatchable<Info = DispatchInfo, PostInfo = PostDispatchInfo>,
+{
+	pub fn is_self_contained(&self) -> bool {
+		matches!(self, Call::transact { .. })
+	}
+
+	/// Prechecks and verifies the PQ signature; the sender on success.
+	pub fn check_self_contained(&self) -> Option<Result<H160, TransactionValidityError>> {
+		match self {
+			Call::transact { transaction, signature } =>
+				Some(Pallet::<T>::check_transaction(transaction, signature)),
+			_ => None,
+		}
+	}
+
+	/// `pallet_ethereum`'s pool validation (tags, priority) with the PQ EVM config.
+	pub fn validate_self_contained(
+		&self,
+		origin: &H160,
+		dispatch_info: &DispatchInfoOf<T::RuntimeCall>,
+		len: usize,
+	) -> Option<TransactionValidity> {
+		let (transaction, config) = self.record()?;
+		Some(CheckWeight::<T>::do_validate(dispatch_info, len).and_then(|_| {
+			pallet_ethereum::Pallet::<T>::validate_transaction_in_pool_with_config(
+				*origin,
+				&transaction,
+				&config,
+			)
+		}))
+	}
+
+	/// `pallet_ethereum`'s block validation with the PQ EVM config.
+	pub fn pre_dispatch_self_contained(
+		&self,
+		origin: &H160,
+		dispatch_info: &DispatchInfoOf<T::RuntimeCall>,
+		len: usize,
+	) -> Option<Result<(), TransactionValidityError>> {
+		let (transaction, config) = self.record()?;
+		Some(
+			CheckWeight::<T>::do_validate(dispatch_info, len)
+				.and_then(|(_, next_len)| {
+					CheckWeight::<T>::do_prepare(dispatch_info, len, next_len)
+				})
+				.and_then(|()| {
+					pallet_ethereum::Pallet::<T>::validate_transaction_in_block_with_config(
+						*origin,
+						&transaction,
+						&config,
+					)
+				}),
+		)
+	}
+
+	/// The block record as an Ethereum transaction, for the RPC's pool and tracing views.
+	pub fn ethereum_transaction(&self) -> Option<TransactionV3> {
+		match self {
+			Call::transact { transaction, .. } => Some(TransactionV3::EIP1559(transaction.clone())),
+			_ => None,
+		}
+	}
+
+	fn record(&self) -> Option<(TransactionV3, pallet_evm::EvmConfig)> {
+		let Call::transact { transaction, .. } = self else { return None };
+		// `check_self_contained` already refused a record without a PQ sender.
+		let scheme = eth::record_sender(transaction).map_or(PqScheme::SlhDsaSha2_192s, |(_, s)| s);
+		Some((TransactionV3::EIP1559(transaction.clone()), Pallet::<T>::evm_config(scheme)))
+	}
+}
+
+sp_api::decl_runtime_apis! {
+	/// PQ transactions sent through `eth_sendRawTransaction`.
+	pub trait PqAccountApi {
+		/// The extrinsic to submit for an envelope ([`eth`]) and its transaction hash, or
+		/// `None` if the envelope is malformed.
+		fn convert_pq_transaction(envelope: Vec<u8>) -> Option<(<Block as sp_runtime::traits::Block>::Extrinsic, H256)>;
 	}
 }
 
