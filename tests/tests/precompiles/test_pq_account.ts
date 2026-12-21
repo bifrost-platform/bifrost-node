@@ -48,7 +48,7 @@ function u32le(value: number): Uint8Array {
 
 function popMessage(genesis: Uint8Array, account: string): Uint8Array {
   return ethers.getBytes(ethers.concat([
-    ethers.toUtf8Bytes('bifrost/pq-account/pop/v1'), genesis, account,
+    ethers.toUtf8Bytes('pq-account/pop/v1'), genesis, account,
   ]));
 }
 
@@ -62,7 +62,7 @@ function setKeyAuthMessage(
   publicKey: Uint8Array,
 ): Uint8Array {
   return ethers.getBytes(ethers.concat([
-    ethers.toUtf8Bytes('bifrost/pq-account/auth/v1'),
+    ethers.toUtf8Bytes('pq-account/auth/v1'),
     genesis,
     account,
     u32le(nonce),

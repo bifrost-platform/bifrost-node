@@ -1,7 +1,7 @@
 // Build both the Native Rust binary and the WASM binary.
 #![cfg_attr(not(feature = "std"), no_std)]
 #![warn(unused_crate_dependencies)]
-#![recursion_limit = "256"]
+#![recursion_limit = "512"]
 
 // Make the WASM binary available.
 #[cfg(feature = "std")]
@@ -122,7 +122,7 @@ pub type TxExtension = (
 pub type TxExtensionV1 = sp_runtime::traits::PipelineAtVers<
 	1,
 	(
-		pallet_pq_account::VerifyPqSignature<Runtime>,
+		pallet_pq_transaction::VerifyPqSignature<Runtime>,
 		bifrost_common_runtime::extensions::CheckBlockedOrigin<Runtime, RuntimeCall>,
 		frame_system::CheckNonZeroSender<Runtime>,
 		frame_system::CheckSpecVersion<Runtime>,
@@ -1465,8 +1465,11 @@ impl pallet_pq_account::Config for Runtime {
 	type OnStorageCharge = DealWithFees<Runtime>;
 	type StorageFeePerByte = PqStorageFeePerByte;
 	type GovernanceOrigin = EnsureRoot<AccountId>;
-	type EthereumOrigin = pallet_ethereum::EnsureEthereumTransaction;
 	type WeightInfo = pallet_pq_account::weights::SubstrateWeight<Runtime>;
+}
+
+impl pallet_pq_transaction::Config for Runtime {
+	type EthereumOrigin = pallet_ethereum::EnsureEthereumTransaction;
 }
 
 impl pallet_tranche_custom_flows::Config for Runtime {
@@ -1693,6 +1696,9 @@ mod runtime {
 	#[runtime::pallet_index(88)]
 	pub type PqAccount = pallet_pq_account;
 
+	#[runtime::pallet_index(89)]
+	pub type PqTransaction = pallet_pq_transaction;
+
 	#[runtime::pallet_index(99)]
 	pub type Sudo = pallet_sudo;
 
@@ -1729,22 +1735,22 @@ mod benches {
 }
 
 bifrost_common_runtime::impl_common_runtime_apis! {
-	pq_account: PqAccount;
+	pq_transaction: PqTransaction;
 
-	impl pallet_pq_account::PqAccountApi<Block> for Runtime {
+	impl pallet_pq_transaction::PqTransactionApi<Block> for Runtime {
 		fn convert_pq_transaction(
 			envelope: Vec<u8>,
 		) -> Option<(<Block as BlockT>::Extrinsic, H256)> {
 			let (transaction, signature, public) =
-				pallet_pq_account::eth::decode_envelope(&envelope)?;
+				pq_signatures::eth::decode_envelope(&envelope)?;
 			let hash = transaction.hash();
 			let call =
-				pallet_pq_account::Call::<Runtime>::transact { transaction, signature, public };
+				pallet_pq_transaction::Call::<Runtime>::transact { transaction, signature, public };
 			Some((UncheckedExtrinsic::new_bare(call.into()), hash))
 		}
 	}
 }
-bifrost_common_runtime::impl_self_contained_call! { pq_account: PqAccount }
+bifrost_common_runtime::impl_self_contained_call! { pq_transaction: PqTransaction }
 
 #[cfg(test)]
 mod fee_tests {

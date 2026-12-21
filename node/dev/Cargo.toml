@@ -63,7 +63,8 @@ fc-rpc = { workspace = true, features = ["rpc-binary-search-estimate", "aura"] }
 fp-evm = { workspace = true }
 fp-rpc = { workspace = true, features = ["std"] }
 fp-rpc-txpool = { workspace = true, features = ["std"] }
-pallet-pq-account = { workspace = true, features = ["std"] }
+pallet-pq-transaction = { workspace = true, features = ["std"] }
+pq-account-client = { workspace = true }
 pallet-ethereum = { workspace = true, features = [
 	"std",
 	"forbid-evm-reentrancy",

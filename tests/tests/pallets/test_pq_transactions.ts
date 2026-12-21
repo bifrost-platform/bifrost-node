@@ -17,21 +17,25 @@ const ML_DSA_65 = 1;
 const SLH_DSA_SHA2_192S = 2;
 // Extrinsic v5 general transaction: type bits 0b01, version 5.
 const GENERAL_V5 = 0x45;
-// pallet-pq-account's pipeline: VerifyPqSignature, then the extensions of a v4 transaction.
+// pallet-pq-transaction's pipeline: VerifyPqSignature, then the extensions of a v4 transaction.
 const PQ_EXTENSION_VERSION = 1;
 
 // PQ transactions sent with eth_sendRawTransaction.
 const PQ_TX_TYPE = '0x50';
-const PQ_ACCOUNT_ADDRESS = '0x0000000000000000000000000000000000000A00';
-const PQ_ACCOUNT = new ethers.Interface([
+const PQ_VERIFIER_ADDRESS = '0x0000000000000000000000000000000000000A01';
+const PQ_VERIFIER = new ethers.Interface([
+  'function verify(address signer, bytes32 hash, uint8 scheme, bytes signature) view returns (bool)',
+  'function verifyWithKey(bytes publicKey, bytes32 hash, uint8 scheme, bytes signature) view returns (bool)',
+]);
+const PQ_TRANSACTION_ADDRESS = '0x0000000000000000000000000000000000000A02';
+const PQ_TRANSACTION = new ethers.Interface([
   'function txExtraGas(uint8 scheme) view returns (uint64)',
   'function initExtraGas(uint8 scheme) view returns (uint64)',
-  'function verify(address signer, bytes32 hash, uint8 scheme, bytes signature) view returns (bool)',
 ]);
 // The design's txExtraGas(ML-DSA-65): verify weight / 6,250 ps per gas + 16 gas × 3,309 bytes.
-const ML_DSA_65_EXTRA_GAS = 64_640n + 52_944n;
-// The same for SLH-DSA-SHA2-192s: 174,880 + 16 gas × 16,224 bytes.
-const SLH_DSA_EXTRA_GAS = 174_880n + 259_584n;
+const ML_DSA_65_EXTRA_GAS = 64_480n + 52_944n;
+// The same for SLH-DSA-SHA2-192s: 177,920 + 16 gas × 16,224 bytes.
+const SLH_DSA_EXTRA_GAS = 177_920n + 259_584n;
 // initExtraGas(ML-DSA-65): 16 gas × 1,952 key bytes + 146 gas × 1,963 stored bytes.
 const ML_DSA_65_KEY_GAS = 16n * 1_952n;
 const ML_DSA_65_INIT_GAS = ML_DSA_65_KEY_GAS + 146n * 1_963n;
@@ -48,7 +52,7 @@ function pqSign(signer: PqSigner, message: Uint8Array): Uint8Array {
 
 /** A new PQ account's address: the last 20 bytes of keccak256(domain ‖ scheme ‖ publicKey). */
 function pqAddress(scheme: number, publicKey: Uint8Array): string {
-  const preimage = ethers.concat([ethers.toUtf8Bytes('bifrost/pq-account/address/v1'), new Uint8Array([scheme]), publicKey]);
+  const preimage = ethers.concat([ethers.toUtf8Bytes('pq-account/address/v1'), new Uint8Array([scheme]), publicKey]);
   return ethers.getAddress(ethers.dataSlice(ethers.keccak256(preimage), 12));
 }
 
@@ -60,7 +64,7 @@ function u32le(value: number): Uint8Array {
 
 /**
  * Encodes `call` as a PQ-signed transaction. The ML-DSA key signs
- * `"bifrost/pq-account/tx/v1" ‖ account ‖ blake2_256(version ‖ call ‖ explicit ‖ implicit)`;
+ * `"pq-account/tx/v1" ‖ account ‖ blake2_256(version ‖ call ‖ explicit ‖ implicit)`;
  * explicit and implicit are the data of the extensions after VerifyPqSignature, in order:
  * immortal era, nonce, tip, metadata-hash mode off; spec version, transaction version, genesis
  * hash (CheckGenesis), genesis hash (the immortal era's block) and no metadata hash.
@@ -87,7 +91,7 @@ function pqTransaction(
   const implicationHash = blake2AsU8a(u8aConcat([PQ_EXTENSION_VERSION], call, explicit, implicit), 256);
   const account = hexToU8a(signer.address);
   const signature = ml_dsa65.sign(
-    u8aConcat(stringToU8a('bifrost/pq-account/tx/v1'), account, implicationHash, publicKey ?? new Uint8Array()),
+    u8aConcat(stringToU8a('pq-account/tx/v1'), account, implicationHash, publicKey ?? new Uint8Array()),
     signer.secretKey,
   );
   const body = u8aConcat(
@@ -141,14 +145,14 @@ function envelopeFields(tx: EthTx, signer: PqSigner): ethers.RlpStructuredDatais
 /**
  * Signs `tx` as a wallet does and returns the raw envelope for eth_sendRawTransaction:
  * `0x50 ‖ RLP([...fields, pqSignature])`. The PQ key signs
- * `"bifrost/pq-account/eth-tx/v1" ‖ keccak256(0x50 ‖ RLP(fields))`. A new PQ account's
+ * `"pq-account/eth-tx/v1" ‖ keccak256(0x50 ‖ RLP(fields))`. A new PQ account's
  * transactions append `publicKey` after the signature, and sign it as the last field.
  */
 function pqEthTransaction(tx: EthTx, signer: PqSigner, publicKey?: Uint8Array): string {
   const fields = envelopeFields(tx, signer);
   const signed = publicKey ? [...fields, publicKey] : fields;
   const digest = ethers.keccak256(ethers.concat([PQ_TX_TYPE, ethers.encodeRlp(signed)]));
-  const message = ethers.concat([ethers.toUtf8Bytes('bifrost/pq-account/eth-tx/v1'), digest]);
+  const message = ethers.concat([ethers.toUtf8Bytes('pq-account/eth-tx/v1'), digest]);
   const signature = pqSign(signer, ethers.getBytes(message));
   const items = publicKey ? [...fields, signature, publicKey] : [...fields, signature];
   return ethers.concat([PQ_TX_TYPE, ethers.encodeRlp(items)]);
@@ -168,7 +172,7 @@ function pqRecord(tx: EthTx, signer: PqSigner): ethers.Transaction {
     data: tx.data,
     accessList: [],
     signature: {
-      r: ethers.concat([ethers.toUtf8Bytes('bifrost-pq1'), new Uint8Array([signer.scheme]), signer.address]),
+      r: ethers.concat([ethers.toUtf8Bytes('pq-account1'), new Uint8Array([signer.scheme]), signer.address]),
       s: ethers.toBeHex(1, 32),
       yParity: 0,
     },
@@ -201,10 +205,10 @@ async function ethBalance(context: INodeContext, address: string): Promise<bigin
 
 async function extraGasView(context: INodeContext, view: 'txExtraGas' | 'initExtraGas', scheme: number): Promise<bigint> {
   const out = await context.ethers.call({
-    to: PQ_ACCOUNT_ADDRESS,
-    data: PQ_ACCOUNT.encodeFunctionData(view, [scheme]),
+    to: PQ_TRANSACTION_ADDRESS,
+    data: PQ_TRANSACTION.encodeFunctionData(view, [scheme]),
   });
-  return PQ_ACCOUNT.decodeFunctionResult(view, out)[0];
+  return PQ_TRANSACTION.decodeFunctionResult(view, out)[0];
 }
 
 function txExtraGas(context: INodeContext, scheme: number): Promise<bigint> {
@@ -258,7 +262,7 @@ async function registerRoutineKey(
 ) {
   const api = context.polkadotApi;
   const pop = u8aConcat(
-    stringToU8a('bifrost/pq-account/pop/v1'),
+    stringToU8a('pq-account/pop/v1'),
     api.genesisHash.toU8a(),
     hexToU8a(owner.public),
   );
@@ -607,27 +611,27 @@ describeDevNode('pallet_pq_account - PQ-signed transactions', (context) => {
     it('verify checks a PQ signature by an account\'s Routine key, for an EOA or a contract', async function () {
       this.timeout(60000);
       const hash = ethers.keccak256('0x1234');
-      const message = ethers.concat([ethers.toUtf8Bytes('bifrost/pq-account/msg/v1'), hash]);
+      const message = ethers.concat([ethers.toUtf8Bytes('pq-account/msg/v1'), hash]);
       const signature = pqSign(signer, ethers.getBytes(message));
-      const verify = async (who: string, digest: string, scheme: number, via = PQ_ACCOUNT_ADDRESS) => {
-        const data = PQ_ACCOUNT.encodeFunctionData('verify', [who, digest, scheme, signature]);
+      const verify = async (who: string, digest: string, scheme: number, via = PQ_VERIFIER_ADDRESS) => {
+        const data = PQ_VERIFIER.encodeFunctionData('verify', [who, digest, scheme, signature]);
         const out = await context.ethers.call({ to: via, data });
-        return PQ_ACCOUNT.decodeFunctionResult('verify', out)[0];
+        return PQ_VERIFIER.decodeFunctionResult('verify', out)[0];
       };
       expect(await verify(dorothy.public, hash, ML_DSA_65)).to.equal(true);
       expect(await verify(dorothy.public, ethers.keccak256('0x5678'), ML_DSA_65)).to.equal(false);
       expect(await verify(receiver, hash, ML_DSA_65)).to.equal(false);
       expect(await verify(dorothy.public, hash, 9)).to.equal(false);
-      // The verify's gas: 64,640 for ML-DSA-65.
+      // The verify's gas: 64,480 for ML-DSA-65.
       const gas = await context.ethers.estimateGas({
-        to: PQ_ACCOUNT_ADDRESS,
-        data: PQ_ACCOUNT.encodeFunctionData('verify', [dorothy.public, hash, ML_DSA_65, signature]),
+        to: PQ_VERIFIER_ADDRESS,
+        data: PQ_VERIFIER.encodeFunctionData('verify', [dorothy.public, hash, ML_DSA_65, signature]),
       });
-      expect(gas > 21_000n + 64_640n).to.equal(true, `gas ${gas}`);
+      expect(gas > 21_000n + 64_480n).to.equal(true, `gas ${gas}`);
 
-      // A contract calling verify: a proxy that STATICCALLs 0x0A00 with its calldata, then
+      // A contract calling verify: a proxy that STATICCALLs 0x0A01 with its calldata, then
       // returns the result or reverts with it.
-      const proxyCode = '0x36600060003760006000366000610a005afa3d600060003e601f573d6000fd5b3d6000f3';
+      const proxyCode = '0x36600060003760006000366000610a015afa3d600060003e601f573d6000fd5b3d6000f3';
       const init = initCode(proxyCode);
       const createGas = await context.ethers.estimateGas({ from: dorothy.public, data: init });
       const create = await ethTx({ to: null, data: init, gasLimit: createGas + extraGas });
@@ -636,6 +640,20 @@ describeDevNode('pallet_pq_account - PQ-signed transactions', (context) => {
       expect(await context.ethers.getCode(proxy)).to.equal(proxyCode);
       expect(await verify(dorothy.public, hash, ML_DSA_65, proxy)).to.equal(true);
       expect(await verify(dorothy.public, ethers.keccak256('0x5678'), ML_DSA_65, proxy)).to.equal(false);
+
+      // verifyWithKey: the key is an input, registered by an account or not.
+      const verifyWithKey = async (publicKey: Uint8Array, digest: string, scheme: number, sig = signature) => {
+        const data = PQ_VERIFIER.encodeFunctionData('verifyWithKey', [publicKey, digest, scheme, sig]);
+        const out = await context.ethers.call({ to: PQ_VERIFIER_ADDRESS, data });
+        return PQ_VERIFIER.decodeFunctionResult('verifyWithKey', out)[0];
+      };
+      expect(await verifyWithKey(key.publicKey, hash, ML_DSA_65)).to.equal(true);
+      const unregistered = ml_dsa65.keygen(new Uint8Array(32).fill(99));
+      const unregisteredSig = ml_dsa65.sign(ethers.getBytes(message), unregistered.secretKey);
+      expect(await verifyWithKey(unregistered.publicKey, hash, ML_DSA_65, unregisteredSig)).to.equal(true);
+      expect(await verifyWithKey(unregistered.publicKey, hash, ML_DSA_65)).to.equal(false);
+      expect(await verifyWithKey(key.publicKey, ethers.keccak256('0x5678'), ML_DSA_65)).to.equal(false);
+      expect(await verifyWithKey(key.publicKey, hash, 9)).to.equal(false);
     });
 
     // One block of alith ECDSA, dorothy PQ, dorothy ECDSA, dorothy PQ, each calling a counter that

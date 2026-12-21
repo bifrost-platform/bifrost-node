@@ -1,11 +1,11 @@
 /// `impl_self_contained_call!{}` makes `pallet_ethereum::Call::transact` self-contained.
-/// `impl_self_contained_call!{ pq_account: PqAccount }` also makes `pallet_pq_account`'s
-/// `transact` self-contained (PQ transactions sent through `eth_sendRawTransaction`), with the same
-/// blocklist and call-filter checks, and refuses an Ethereum transaction that carries a PQ
-/// transaction's record signature.
+/// `impl_self_contained_call!{ pq_transaction: PqTransaction }` also makes
+/// `pallet_pq_transaction`'s `transact` self-contained (PQ transactions sent through
+/// `eth_sendRawTransaction`), with the same blocklist and call-filter checks, and refuses an
+/// Ethereum transaction that carries a PQ transaction's record signature.
 #[macro_export]
 macro_rules! impl_self_contained_call {
-	{ $(pq_account: $pq:ident)? } => {
+	{ $(pq_transaction: $pq:ident)? } => {
 		// Some kind of ethereum transaction wrapper over FRAME
 		// Dispatch every ethereum call by the self contained logic
 		// Otherwise dispatch the general FRAME logic

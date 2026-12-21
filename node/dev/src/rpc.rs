@@ -31,43 +31,10 @@ use sc_client_api::{
 pub use sc_client_api::{AuxStore, BlockOf, BlockchainEvents};
 use sc_consensus_manual_seal::rpc::{ManualSeal, ManualSealApiServer};
 use sc_transaction_pool_api::TransactionPool;
-use sp_core::{H160, H256};
 
 /// [`DefaultEthConfig`] plus PQ transactions: `eth_sendRawTransaction` accepts their envelope
 /// (type `0x50`), and the pool views show their sender, which their record's signature names.
-pub struct PqEthConfig<C, BE>(std::marker::PhantomData<(C, BE)>);
-
-impl<C, BE> fc_rpc::EthConfig<Block, C> for PqEthConfig<C, BE>
-where
-	C: ProvideRuntimeApi<Block> + StorageProvider<Block, BE> + Sync + Send + 'static,
-	C::Api: pallet_pq_account::PqAccountApi<Block>,
-	BE: Backend<Block> + 'static,
-{
-	type EstimateGasAdapter =
-		<DefaultEthConfig<C, BE> as fc_rpc::EthConfig<Block, C>>::EstimateGasAdapter;
-	type RuntimeStorageOverride =
-		<DefaultEthConfig<C, BE> as fc_rpc::EthConfig<Block, C>>::RuntimeStorageOverride;
-
-	fn convert_raw_transaction(
-		client: &C,
-		at: <Block as BlockT>::Hash,
-		bytes: &[u8],
-	) -> Option<Result<(<Block as BlockT>::Extrinsic, H256), String>> {
-		use pallet_pq_account::PqAccountApi;
-		if bytes.first() != Some(&pallet_pq_account::eth::PQ_TX_TYPE) {
-			return None;
-		}
-		Some(match client.runtime_api().convert_pq_transaction(at, bytes.to_vec()) {
-			Ok(Some(converted)) => Ok(converted),
-			Ok(None) => Err("decode transaction failed".into()),
-			Err(err) => Err(format!("runtime call failed: {err}")),
-		})
-	}
-
-	fn pending_sender(transaction: &fc_rpc::EthereumTransaction) -> Option<H160> {
-		pallet_pq_account::eth::pq_sender(transaction).map(|(from, _)| from)
-	}
-}
+pub type PqEthConfig<C, BE> = pq_account_client::PqEthConfig<DefaultEthConfig<C, BE>>;
 
 /// Instantiate all full RPC extensions.
 pub fn create_full<C, P, BE, SC, CIDP>(
@@ -96,7 +63,7 @@ where
 	C::Api: fp_rpc::EthereumRuntimeRPCApi<Block>,
 	C::Api: fp_rpc::ConvertTransactionRuntimeApi<Block>,
 	C::Api: fp_rpc_txpool::TxPoolRuntimeApi<Block>,
-	C::Api: pallet_pq_account::PqAccountApi<Block>,
+	C::Api: pallet_pq_transaction::PqTransactionApi<Block>,
 	C::Api: AuraApi<Block, AuraId>,
 	P: TransactionPool<Block = Block, Hash = <Block as BlockT>::Hash> + ?Sized + 'static,
 	SC: SelectChain<Block> + 'static,

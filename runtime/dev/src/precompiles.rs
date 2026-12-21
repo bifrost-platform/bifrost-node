@@ -15,6 +15,8 @@ use precompile_btc_socket_queue::BtcSocketQueuePrecompile;
 use precompile_collective::CollectivePrecompile;
 use precompile_governance::GovernancePrecompile;
 use precompile_pq_account::PqAccountPrecompile;
+use precompile_pq_transaction::PqTransactionPrecompile;
+use precompile_pq_verifier::PqVerifierPrecompile;
 use precompile_relay_manager::RelayManagerPrecompile;
 use precompile_svm_pda::SvmPdaPrecompile;
 use precompile_tranche_custom_flows::{
@@ -80,9 +82,13 @@ pub type BifrostPrecompilesAt<R> = (
 	// Solana PDA derivation (Agave `find_program_address`) at 0x0900 — a stateless view the hub
 	// uses to predict a Solana spoke's accounts at product creation.
 	PrecompileAt<AddressU64<2304>, SvmPdaPrecompile, BifrostPrecompilesChecks>,
-	// Post-quantum account keys at 0x0A00. Contracts may call the views (`verify` included); key
-	// changes still require msg.sender == tx.origin inside the precompile.
+	// Post-quantum account keys at 0x0A00. Contracts may call the views; key changes still
+	// require msg.sender == tx.origin inside the precompile.
 	PrecompileAt<AddressU64<2560>, PqAccountPrecompile<R>, BifrostPrecompilesChecks>,
+	// PQ signature `verify` (the PQ counterpart of ecrecover) at 0x0A01.
+	PrecompileAt<AddressU64<2561>, PqVerifierPrecompile<R>, BifrostPrecompilesChecks>,
+	// A PQ transaction's extra gas (`txExtraGas`, `initExtraGas`) at 0x0A02.
+	PrecompileAt<AddressU64<2562>, PqTransactionPrecompile<R>, BifrostPrecompilesChecks>,
 	PrecompileAt<AddressU64<8192>, RelayManagerPrecompile<R>, BifrostPrecompilesChecks>,
 	// Bifrost Transaction Payment Precompile at 0x0810 (2064)
 	PrecompileAt<

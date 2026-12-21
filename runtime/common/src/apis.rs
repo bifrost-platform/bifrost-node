@@ -1,10 +1,10 @@
 /// `impl_common_runtime_apis!{ <custom impls> }` implements the runtime APIs every runtime shares.
-/// `impl_common_runtime_apis!{ pq_account: PqAccount; <custom impls> }` also shows
-/// `pallet_pq_account`'s `transact` (PQ transactions sent through `eth_sendRawTransaction`) as the
-/// Ethereum transaction it records, in the pool views and in tracing.
+/// `impl_common_runtime_apis!{ pq_transaction: PqTransaction; <custom impls> }` also shows
+/// `pallet_pq_transaction`'s `transact` (PQ transactions sent through `eth_sendRawTransaction`) as
+/// the Ethereum transaction it records, in the pool views and in tracing.
 #[macro_export]
 macro_rules! impl_common_runtime_apis {
-	{pq_account: $pq:ident; $($custom:tt)*} => {
+	{pq_transaction: $pq:ident; $($custom:tt)*} => {
 		$crate::impl_common_runtime_apis!{@impl [$pq] $($custom)*}
 	};
 	{@impl [$($pq:ident)?] $($custom:tt)*} => {
