@@ -92,7 +92,8 @@ impl pallet_evm::Config for Test {
 	type OnCreate = ();
 	type FindAuthor = ();
 	type GasLimitPovSizeRatio = ();
-	type GasLimitStorageGrowthRatio = ();
+	// The runtime's value, so `init_extra_gas` charges real storage gas.
+	type GasLimitStorageGrowthRatio = ConstU64<146>;
 	type CreateOriginFilter = ();
 	type CreateInnerOriginFilter = ();
 	type FeelessCallFilter = ();

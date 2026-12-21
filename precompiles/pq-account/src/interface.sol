@@ -75,6 +75,15 @@ interface PqAccount {
     ///      eth_estimateGas × your margin + txExtraGas(scheme). Reverts on an unknown scheme.
     function txExtraGas(uint8 scheme) external view returns (uint64);
 
+    /// @dev Gas a new PQ account's first transaction pays on top of txExtraGas(scheme): 16 gas
+    ///      per public key byte, plus the storage gas of the key and account it stores. A new
+    ///      account's address is the last 20 bytes of
+    ///          keccak256("bifrost/pq-account/address/v1" || scheme || publicKey)
+    ///      and its transactions carry publicKey until one of them initializes the account. Set
+    ///      their gas limit to eth_estimateGas × your margin + txExtraGas + initExtraGas.
+    ///      Reverts on an unknown scheme.
+    function initExtraGas(uint8 scheme) external view returns (uint64);
+
     /// @dev Whether `signature` is by `signer`'s enabled Routine key of `scheme` over
     ///          "bifrost/pq-account/msg/v1" || hash
     ///      (pure mode, empty context string). Returns false on a bad signature or an unknown

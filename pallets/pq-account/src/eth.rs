@@ -3,7 +3,10 @@
 //! A wallet sends the envelope `PQ_TX_TYPE ‖ RLP([chainId, nonce, maxPriorityFeePerGas,
 //! maxFeePerGas, gasLimit, to, value, data, accessList, from, scheme, pqSignature])`, where `to` is
 //! empty for a contract creation and `scheme` is the [`PqScheme`] id. The Routine key of `scheme`
-//! signs [`signing_message`].
+//! signs [`signing_message`]. A new PQ account's first transactions append a 13th item, its public
+//! key of `scheme` ([`crate::pq_address`] of which is `from`). The signature covers it too, so no
+//! one else can add it and make the sender pay for its bytes; it does not change the record or its
+//! hash.
 //!
 //! The node turns the envelope into [`crate::Call::transact`]. Its block record is the EIP-1559
 //! transaction with the same fields and the signature [`record_signature`]: `v = 0`,
@@ -12,7 +15,7 @@
 //!
 //! The envelope and record layouts are frozen for type `0x50`; a change needs a new type.
 
-use crate::{PqScheme, PqSignature};
+use crate::{PqPublicKey, PqScheme, PqSignature};
 use alloc::vec::Vec;
 use ethereum::{eip1559::TransactionSignature, EIP1559Transaction, TransactionV3};
 use parity_scale_codec::{Decode, Encode};
@@ -29,14 +32,21 @@ pub const MSG_DOMAIN: &[u8] = b"bifrost/pq-account/msg/v1";
 /// one), so a record with it is always a PQ transaction.
 pub const PQ_RECORD_TAG: [u8; 11] = *b"bifrost-pq1";
 
-/// Decodes an envelope into its block record and PQ signature. `None` if it is malformed; the
-/// signature is checked later, when the extrinsic is validated.
-pub fn decode_envelope(bytes: &[u8]) -> Option<(EIP1559Transaction, PqSignature)> {
+/// Decodes an envelope into its block record, PQ signature and attached public key. `None` if
+/// it is malformed; the signature and key are checked later, when the extrinsic is validated.
+pub fn decode_envelope(
+	bytes: &[u8],
+) -> Option<(EIP1559Transaction, PqSignature, Option<PqPublicKey>)> {
 	let (&PQ_TX_TYPE, payload) = bytes.split_first()? else { return None };
 	let rlp = Rlp::new(payload);
-	if rlp.item_count().ok()? != 12 || rlp.payload_info().ok()?.total() != payload.len() {
+	let items = rlp.item_count().ok()?;
+	if !matches!(items, 12 | 13) || rlp.payload_info().ok()?.total() != payload.len() {
 		return None;
 	}
+	let public = match items {
+		13 => Some(rlp.val_at::<Vec<u8>>(12).ok()?.try_into().ok()?),
+		_ => None,
+	};
 	let from: H160 = rlp.val_at(9).ok()?;
 	let scheme = PqScheme::decode(&mut &[rlp.val_at::<u8>(10).ok()?][..]).ok()?;
 	let signature: Vec<u8> = rlp.val_at(11).ok()?;
@@ -52,7 +62,7 @@ pub fn decode_envelope(bytes: &[u8]) -> Option<(EIP1559Transaction, PqSignature)
 		access_list: rlp.list_at(8).ok()?,
 		signature: record_signature(scheme, from),
 	};
-	Some((transaction, signature.try_into().ok()?))
+	Some((transaction, signature.try_into().ok()?, public))
 }
 
 /// The block record's signature: `v = 0`, `r = PQ_RECORD_TAG ‖ scheme ‖ from`, `s = 1`.
@@ -90,9 +100,15 @@ pub fn pq_sender(transaction: &TransactionV3) -> Option<(H160, PqScheme)> {
 }
 
 /// The message the Routine key of `scheme` signs for an envelope:
-/// `ETH_TX_DOMAIN ‖ keccak256(PQ_TX_TYPE ‖ RLP(envelope fields without pqSignature))`.
-pub fn signing_message(transaction: &EIP1559Transaction, from: H160, scheme: PqScheme) -> Vec<u8> {
-	let mut s = RlpStream::new_list(11);
+/// `ETH_TX_DOMAIN ‖ keccak256(PQ_TX_TYPE ‖ RLP(envelope items without pqSignature))`, the
+/// attached public key, if any, being the last item.
+pub fn signing_message(
+	transaction: &EIP1559Transaction,
+	from: H160,
+	scheme: PqScheme,
+	public: Option<&[u8]>,
+) -> Vec<u8> {
+	let mut s = RlpStream::new_list(11 + usize::from(public.is_some()));
 	s.append(&transaction.chain_id);
 	s.append(&transaction.nonce);
 	s.append(&transaction.max_priority_fee_per_gas);
@@ -104,6 +120,9 @@ pub fn signing_message(transaction: &EIP1559Transaction, from: H160, scheme: PqS
 	s.append_list(&transaction.access_list);
 	s.append(&from);
 	s.append(&scheme.using_encoded(|id| id[0]));
+	if let Some(public) = public {
+		s.append(&public);
+	}
 	let mut payload = alloc::vec![PQ_TX_TYPE];
 	payload.extend_from_slice(&s.out());
 	let mut msg = ETH_TX_DOMAIN.to_vec();
@@ -118,8 +137,9 @@ pub fn encode_envelope(
 	from: H160,
 	scheme: PqScheme,
 	signature: &[u8],
+	public: Option<&[u8]>,
 ) -> Vec<u8> {
-	let mut s = RlpStream::new_list(12);
+	let mut s = RlpStream::new_list(12 + usize::from(public.is_some()));
 	s.append(&transaction.chain_id);
 	s.append(&transaction.nonce);
 	s.append(&transaction.max_priority_fee_per_gas);
@@ -132,6 +152,9 @@ pub fn encode_envelope(
 	s.append(&from);
 	s.append(&scheme.using_encoded(|id| id[0]));
 	s.append(&signature);
+	if let Some(public) = public {
+		s.append(&public);
+	}
 	let mut out = alloc::vec![PQ_TX_TYPE];
 	out.extend_from_slice(&s.out());
 	out

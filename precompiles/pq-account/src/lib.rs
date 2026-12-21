@@ -148,6 +148,14 @@ where
 		Ok(PqAccount::<Runtime>::tx_extra_gas(Self::scheme(scheme)?))
 	}
 
+	/// Gas a new PQ account's first transaction pays on top of `txExtraGas`: its public key's
+	/// bytes and the storage gas of what it stores, the same value the chain charges.
+	#[precompile::public("initExtraGas(uint8)")]
+	#[precompile::view]
+	fn init_extra_gas(_handle: &mut impl PrecompileHandle, scheme: u8) -> EvmResult<u64> {
+		Ok(PqAccount::<Runtime>::init_extra_gas(Self::scheme(scheme)?))
+	}
+
 	/// Whether `signature` is by `signer`'s enabled Routine key of `scheme` over
 	/// `"bifrost/pq-account/msg/v1" ‖ hash`. False if it is not; an unknown scheme is false
 	/// without the verify's gas. Reverts only when the input does not decode, a signature over

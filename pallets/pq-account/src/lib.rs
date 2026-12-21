@@ -33,6 +33,11 @@
 //!   receipt and logs. Its extra intrinsic gas ([`Pallet::tx_extra_gas`]) pays for the signature
 //!   verify and size.
 //!
+//! An account can also start with a PQ key and no ECDSA key: its address is [`pq_address`] of
+//! the key, and its first transaction, on either path, carries the key and initializes the account
+//! with it as the Routine key (see [`Pallet::signer_key`]). The account pays the key's storage as
+//! the native calls do: a storage charge on the Substrate path, storage gas on the Ethereum one.
+//!
 //! Design: "Pluggable Post-Quantum Signatures" (Phases 1 and 2) and "PQ transactions over the
 //! Ethereum RPC".
 
@@ -95,6 +100,8 @@ pub const POP_DOMAIN: &[u8] = b"bifrost/pq-account/pop/v1";
 pub const AUTH_DOMAIN: &[u8] = b"bifrost/pq-account/auth/v1";
 /// Domain tag of the transaction message a Routine key signs.
 pub const TX_DOMAIN: &[u8] = b"bifrost/pq-account/tx/v1";
+/// Domain tag of a PQ account's address ([`pq_address`]).
+pub const ADDRESS_DOMAIN: &[u8] = b"bifrost/pq-account/address/v1";
 
 pub type MaxPqKeys = ConstU32<MAX_PQ_KEYS>;
 pub type PqPublicKey = BoundedVec<u8, ConstU32<MAX_PQ_PUBLIC_KEY_LEN>>;
@@ -176,7 +183,8 @@ pub struct PqAccountInfo {
 	/// Registered keys, one per scheme.
 	pub keys: BoundedVec<(PqScheme, KeyRole), MaxPqKeys>,
 	pub policy: PqPolicy,
-	/// Set by `disable_ecdsa` (Phase 2). Always `false` in Phase 1.
+	/// Set for an account that started with a PQ key (no ECDSA key exists for its address), and
+	/// later by `disable_ecdsa`.
 	pub ecdsa_disabled: bool,
 	/// Bumped by every key change; part of the `auth_sig` message so it cannot be replayed.
 	pub nonce: u32,
@@ -429,11 +437,12 @@ pub mod pallet {
 			Ok(())
 		}
 
-		/// A PQ-signed Ethereum transaction (see [`eth`]): `transaction` is its block record and
-		/// `signature` the PQ signature over [`eth::signing_message`]. Only self-contained: the
-		/// signature is verified before dispatch, and `pallet_ethereum` applies the record with
-		/// [`Pallet::tx_extra_gas`] added to the intrinsic gas. Fees and the nonce are taken in
-		/// the EVM, as for any Ethereum transaction.
+		/// A PQ-signed Ethereum transaction (see [`eth`]): `transaction` is its block record,
+		/// `signature` the PQ signature over [`eth::signing_message`] and `public` the key a new
+		/// PQ account's first transactions carry. Only self-contained: the signature is verified
+		/// before dispatch, and `pallet_ethereum` applies the record with
+		/// [`Pallet::transaction_extra_gas`] added to the intrinsic gas. Fees and the nonce are
+		/// taken in the EVM, as for any Ethereum transaction.
 		#[pallet::call_index(4)]
 		#[pallet::weight(<T as pallet_evm::Config>::GasWeightMapping::gas_to_weight(
 			transaction.gas_limit.unique_saturated_into(),
@@ -444,16 +453,28 @@ pub mod pallet {
 			transaction: EIP1559Transaction,
 			// Verified in `check_self_contained`; kept here as the transaction's signature.
 			_signature: PqSignature,
+			public: Option<PqPublicKey>,
 		) -> DispatchResultWithPostInfo {
 			let source = T::EthereumOrigin::ensure_origin(origin)?;
 			let scheme = match eth::record_sender(&transaction) {
 				Some((from, scheme)) if from == source => scheme,
 				_ => return Err(DispatchError::BadOrigin.into()),
 			};
+			let who = T::AccountId::from(source);
+			let attached = public.is_some();
+			let init = attached && !PqAccountOf::<T>::contains_key(&who);
+			if let (true, Some(public)) = (init, public) {
+				// The signature was verified with it; its address is checked again because it is
+				// about to be stored.
+				Self::signer_key(&who, scheme, Some(&public))
+					.map_err(|_| DispatchError::BadOrigin)?;
+				// Before the EVM runs, so the key stays even if the transaction reverts.
+				Self::init_account(&who, scheme, public);
+			}
 			pallet_ethereum::Pallet::<T>::apply_transaction_with_config(
 				source,
 				TransactionV3::EIP1559(transaction),
-				Self::evm_config(scheme),
+				Self::evm_config(Self::transaction_extra_gas(scheme, attached, init)),
 			)
 		}
 	}
@@ -480,46 +501,109 @@ pub mod pallet {
 		}
 
 		/// Message a Routine key signs to authorize a transaction:
-		/// `TX_DOMAIN ‖ account ‖ implication_hash`. `implication_hash` is blake2-256 of what the
-		/// extensions after [`VerifyPqSignature`] sign over: the extension version, the call and
-		/// those extensions' data (genesis hash, spec version, era, nonce, tip, …).
-		pub fn tx_message(who: &T::AccountId, implication_hash: &[u8; 32]) -> Vec<u8> {
+		/// `TX_DOMAIN ‖ account ‖ implication_hash ‖ attached`. `implication_hash` is blake2-256
+		/// of what the extensions after [`VerifyPqSignature`] sign over: the extension version,
+		/// the call and those extensions' data (genesis hash, spec version, era, nonce, tip, …).
+		/// `attached` is the public key the transaction carries, if any, so no one else can add
+		/// one and make the sender pay for its bytes.
+		pub fn tx_message(
+			who: &T::AccountId,
+			implication_hash: &[u8; 32],
+			attached: Option<&[u8]>,
+		) -> Vec<u8> {
 			let mut msg = TX_DOMAIN.to_vec();
 			msg.extend(who.encode());
 			msg.extend(implication_hash);
+			msg.extend(attached.unwrap_or_default());
 			msg
 		}
 
-		/// Checks a PQ transaction signature by `who`'s key of `scheme`. A Recovery key may
-		/// only sign key management (`manages_keys`). The checks before the verify are cheap
-		/// and cover an unregistered or unfunded sender, so it cannot make the node verify.
+		/// Checks a PQ transaction signature by `who`'s key of `scheme`, or by `attached` (see
+		/// [`Self::signer_key`]). A Recovery key may only sign key management (`manages_keys`).
+		/// The checks before the verify are cheap and cover an unknown or unfunded sender, so it
+		/// cannot make the node verify. Returns whether the transaction initializes the account;
+		/// such an account must also hold more than the storage charge, which
+		/// [`VerifyPqSignature`] takes after the fee and the call.
 		pub fn authorize_tx(
 			who: &T::AccountId,
 			scheme: PqScheme,
 			sig: &[u8],
+			attached: Option<&PqPublicKey>,
 			implication_hash: &[u8; 32],
 			manages_keys: bool,
-		) -> Result<(), TransactionValidityError> {
-			let header = PqAccountOf::<T>::get(who).ok_or(InvalidTransaction::BadSigner)?;
-			let role = header.role_of(scheme).ok_or(InvalidTransaction::BadSigner)?;
-			if role == KeyRole::Recovery && !manages_keys {
-				return Err(InvalidTransaction::BadSigner.into());
-			}
-			if DisabledSchemes::<T>::get().contains(&scheme) {
+		) -> Result<bool, TransactionValidityError> {
+			let key = Self::signer_key(who, scheme, attached)?;
+			if key.role == KeyRole::Recovery && !manages_keys {
 				return Err(InvalidTransaction::BadSigner.into());
 			}
 			if sig.len() != scheme.signature_len() {
 				return Err(InvalidTransaction::BadProof.into());
 			}
-			if <T as Config>::Currency::balance(who).is_zero() {
+			let storage = if key.init {
+				Self::storage_charge(init_storage_bytes(scheme))
+			} else {
+				Zero::zero()
+			};
+			if <T as Config>::Currency::balance(who) <= storage {
 				return Err(InvalidTransaction::Payment.into());
 			}
-			let public =
-				PqPublicKeyOf::<T>::get(who, scheme).ok_or(InvalidTransaction::BadSigner)?;
-			if !scheme.verify(&public, &Self::tx_message(who, implication_hash), sig) {
+			let msg = Self::tx_message(who, implication_hash, attached.map(|key| &key[..]));
+			if !scheme.verify(&key.public, &msg, sig) {
 				return Err(InvalidTransaction::BadProof.into());
 			}
-			Ok(())
+			Ok(key.init)
+		}
+
+		/// The key that signs a PQ transaction by `who` with `scheme`. `attached` is a public
+		/// key the transaction carries:
+		/// - An account without keys needs it, and its address must be [`pq_address`] of it. The
+		///   key then becomes the account's Routine key (`init`).
+		/// - An account with keys accepts it only if it is the account's Routine key of `scheme`,
+		///   so a wallet may attach it until it sees the account initialized; then it initializes
+		///   nothing. Any other key is refused, a replaced one included, which is why an account's
+		///   header is never removed.
+		///
+		/// Reads storage and hashes the key, but verifies no signature. Errors are `BadSigner`.
+		pub fn signer_key(
+			who: &T::AccountId,
+			scheme: PqScheme,
+			attached: Option<&PqPublicKey>,
+		) -> Result<SignerKey, TransactionValidityError> {
+			let bad_signer = InvalidTransaction::BadSigner;
+			if DisabledSchemes::<T>::get().contains(&scheme) {
+				return Err(bad_signer.into());
+			}
+			let Some(header) = PqAccountOf::<T>::get(who) else {
+				let public = attached.ok_or(bad_signer)?;
+				let address = pq_address(scheme, public);
+				// EIP-3607: no code may live at a sender's address.
+				if public.len() != scheme.public_key_len() ||
+					T::AccountId::from(address) != *who ||
+					pallet_evm::AccountCodes::<T>::contains_key(address)
+				{
+					return Err(bad_signer.into());
+				}
+				return Ok(SignerKey { public: public.clone(), role: KeyRole::Routine, init: true });
+			};
+			let role = header.role_of(scheme).ok_or(bad_signer)?;
+			let public = PqPublicKeyOf::<T>::get(who, scheme).ok_or(bad_signer)?;
+			if attached.is_some_and(|key| role != KeyRole::Routine || *key != public) {
+				return Err(bad_signer.into());
+			}
+			Ok(SignerKey { public, role, init: false })
+		}
+
+		/// Stores `public` as the Routine key of a new PQ account (see [`Self::signer_key`]).
+		/// ECDSA is disabled from the start: no ECDSA key exists for a [`pq_address`]. The caller
+		/// takes the charge for [`init_storage_bytes`].
+		pub fn init_account(who: &T::AccountId, scheme: PqScheme, public: PqPublicKey) {
+			PqAccountOf::<T>::insert(who, init_header(scheme));
+			PqPublicKeyOf::<T>::insert(who, scheme, public);
+			Self::deposit_event(Event::PqKeySet {
+				account: who.clone(),
+				scheme,
+				role: KeyRole::Routine,
+			});
 		}
 
 		/// Weight of [`Self::do_register_pq_keys`] for `keys`.
@@ -710,25 +794,52 @@ pub mod pallet {
 				.saturating_add(SIGNATURE_GAS_PER_BYTE * scheme.signature_len() as u64)
 		}
 
-		/// The EVM config of a PQ transaction of `scheme`: [`Self::tx_extra_gas`] is added to the
-		/// intrinsic gas, so the gas limit checks and the receipt include it.
-		pub fn evm_config(scheme: PqScheme) -> pallet_evm::EvmConfig {
+		/// Gas a new PQ account's first transaction pays on top of [`Self::tx_extra_gas`]:
+		/// [`SIGNATURE_GAS_PER_BYTE`] per public key byte, plus the storage gas of what the
+		/// account stores ([`init_storage_bytes`] × `GasLimitStorageGrowthRatio`), the gas the
+		/// precompile's key registration pays for its storage. Reads no storage.
+		pub fn init_extra_gas(scheme: PqScheme) -> u64 {
+			Self::key_gas(scheme).saturating_add(
+				init_storage_bytes(scheme)
+					.saturating_mul(<T as pallet_evm::Config>::GasLimitStorageGrowthRatio::get()),
+			)
+		}
+
+		/// The extra intrinsic gas of a PQ Ethereum transaction: [`Self::tx_extra_gas`]; with
+		/// an attached public key, also its bytes; and if that key initializes the account,
+		/// [`Self::init_extra_gas`] in full.
+		pub fn transaction_extra_gas(scheme: PqScheme, attached: bool, init: bool) -> u64 {
+			let key = match (attached, init) {
+				(_, true) => Self::init_extra_gas(scheme),
+				(true, false) => Self::key_gas(scheme),
+				(false, false) => 0,
+			};
+			Self::tx_extra_gas(scheme).saturating_add(key)
+		}
+
+		fn key_gas(scheme: PqScheme) -> u64 {
+			SIGNATURE_GAS_PER_BYTE * scheme.public_key_len() as u64
+		}
+
+		/// The EVM config of a PQ transaction: `extra` ([`Self::transaction_extra_gas`]) is
+		/// added to the intrinsic gas, so the gas limit checks and the receipt include it.
+		pub fn evm_config(extra: u64) -> pallet_evm::EvmConfig {
 			let mut config = <T as pallet_evm::Config>::config().clone();
-			let extra = Self::tx_extra_gas(scheme);
 			config.gas_transaction_call = config.gas_transaction_call.saturating_add(extra);
 			config.gas_transaction_create = config.gas_transaction_create.saturating_add(extra);
 			config
 		}
 
 		/// Checks a PQ transaction's block record and signature and returns its sender. The
-		/// checks before the verify are cheap and cover a sender without an enabled Routine key,
-		/// a stale nonce, too little balance or too little gas, so such a transaction cannot
-		/// make the node verify. Errors match `pallet_ethereum`'s: a bad signature is its
-		/// `InvalidSignature` ("invalid sender"); a sender without such a key is `BadSigner`, as a
-		/// blocked one is.
+		/// checks before the verify are cheap and cover a sender without an enabled Routine key
+		/// (or, for a new PQ account, an attached key that is not its address's), a stale nonce,
+		/// too little balance or too little gas, so such a transaction cannot make the node
+		/// verify. Errors match `pallet_ethereum`'s: a bad signature is its `InvalidSignature`
+		/// ("invalid sender"); a sender without such a key is `BadSigner`, as a blocked one is.
 		pub fn check_transaction(
 			transaction: &EIP1559Transaction,
 			signature: &[u8],
+			attached: Option<&PqPublicKey>,
 		) -> Result<H160, TransactionValidityError> {
 			let invalid_signature =
 				InvalidTransaction::Custom(TransactionValidationError::InvalidSignature as u8);
@@ -740,9 +851,8 @@ pub mod pallet {
 				.into());
 			}
 			let who = T::AccountId::from(from);
-			let routine = PqAccountOf::<T>::get(&who).and_then(|h| h.role_of(scheme)) ==
-				Some(KeyRole::Routine);
-			if !routine || DisabledSchemes::<T>::get().contains(&scheme) {
+			let key = Self::signer_key(&who, scheme, attached)?;
+			if key.role != KeyRole::Routine {
 				return Err(InvalidTransaction::BadSigner.into());
 			}
 			if signature.len() != scheme.signature_len() {
@@ -766,16 +876,15 @@ pub mod pallet {
 				TransactionAction::Call(_) => config.gas_transaction_call,
 				TransactionAction::Create => config.gas_transaction_create,
 			};
-			if transaction.gas_limit < U256::from(base.saturating_add(Self::tx_extra_gas(scheme))) {
+			let extra = Self::transaction_extra_gas(scheme, attached.is_some(), key.init);
+			if transaction.gas_limit < U256::from(base.saturating_add(extra)) {
 				return Err(InvalidTransaction::Custom(
 					TransactionValidationError::GasLimitTooLow as u8,
 				)
 				.into());
 			}
-			let public =
-				PqPublicKeyOf::<T>::get(&who, scheme).ok_or(InvalidTransaction::BadSigner)?;
-			let msg = eth::signing_message(transaction, from, scheme);
-			if !scheme.verify(&public, &msg, signature) {
+			let msg = eth::signing_message(transaction, from, scheme, attached.map(|key| &key[..]));
+			if !scheme.verify(&key.public, &msg, signature) {
 				return Err(invalid_signature.into());
 			}
 			Ok(from)
@@ -843,8 +952,8 @@ where
 	/// Prechecks and verifies the PQ signature; the sender on success.
 	pub fn check_self_contained(&self) -> Option<Result<H160, TransactionValidityError>> {
 		match self {
-			Call::transact { transaction, signature } =>
-				Some(Pallet::<T>::check_transaction(transaction, signature)),
+			Call::transact { transaction, signature, public } =>
+				Some(Pallet::<T>::check_transaction(transaction, signature, public.as_ref())),
 			_ => None,
 		}
 	}
@@ -898,10 +1007,13 @@ where
 	}
 
 	fn record(&self) -> Option<(TransactionV3, pallet_evm::EvmConfig)> {
-		let Call::transact { transaction, .. } = self else { return None };
+		let Call::transact { transaction, public, .. } = self else { return None };
 		// `check_self_contained` already refused a record without a PQ sender.
-		let scheme = eth::record_sender(transaction).map_or(PqScheme::SlhDsaSha2_192s, |(_, s)| s);
-		Some((TransactionV3::EIP1559(transaction.clone()), Pallet::<T>::evm_config(scheme)))
+		let (from, scheme) =
+			eth::record_sender(transaction).unwrap_or((H160::zero(), PqScheme::SlhDsaSha2_192s));
+		let init = public.is_some() && !PqAccountOf::<T>::contains_key(T::AccountId::from(from));
+		let extra = Pallet::<T>::transaction_extra_gas(scheme, public.is_some(), init);
+		Some((TransactionV3::EIP1559(transaction.clone()), Pallet::<T>::evm_config(extra)))
 	}
 }
 
@@ -918,6 +1030,38 @@ sp_api::decl_runtime_apis! {
 /// costs several ML-DSA verifies, so a fixed worst case would overcharge ML-DSA users.
 pub fn slh_count(schemes: impl IntoIterator<Item = PqScheme>) -> u32 {
 	schemes.into_iter().filter(|s| *s == PqScheme::SlhDsaSha2_192s).count() as u32
+}
+
+/// The key that signs a PQ transaction: see [`Pallet::signer_key`].
+pub struct SignerKey {
+	pub public: PqPublicKey,
+	pub role: KeyRole,
+	/// The transaction initializes the account with `public`.
+	pub init: bool,
+}
+
+/// Address of an account that starts with a PQ key: the last 20 bytes of
+/// `keccak256(ADDRESS_DOMAIN ‖ scheme id ‖ public_key)`. The domain keeps it apart from
+/// Ethereum's `keccak256(public_key)` and contract addresses. Frozen: wallets derive it offline.
+pub fn pq_address(scheme: PqScheme, public: &[u8]) -> H160 {
+	let mut preimage = ADDRESS_DOMAIN.to_vec();
+	preimage.push(scheme.using_encoded(|id| id[0]));
+	preimage.extend_from_slice(public);
+	H160::from_slice(&sp_io::hashing::keccak_256(&preimage)[12..])
+}
+
+/// The header of a new PQ account (see [`Pallet::init_account`]).
+fn init_header(scheme: PqScheme) -> PqAccountInfo {
+	PqAccountInfo {
+		keys: BoundedVec::truncate_from(alloc::vec![(scheme, KeyRole::Routine)]),
+		ecdsa_disabled: true,
+		..Default::default()
+	}
+}
+
+/// Bytes a new PQ account stores: its header and its key of `scheme`.
+pub fn init_storage_bytes(scheme: PqScheme) -> u64 {
+	(init_header(scheme).encoded_size() + encoded_public_key_size(scheme)) as u64
 }
 
 /// Encoded size of a stored public key of `scheme` (compact length prefix + bytes).

@@ -25,12 +25,16 @@ const PQ_TX_TYPE = '0x50';
 const PQ_ACCOUNT_ADDRESS = '0x0000000000000000000000000000000000000A00';
 const PQ_ACCOUNT = new ethers.Interface([
   'function txExtraGas(uint8 scheme) view returns (uint64)',
+  'function initExtraGas(uint8 scheme) view returns (uint64)',
   'function verify(address signer, bytes32 hash, uint8 scheme, bytes signature) view returns (bool)',
 ]);
 // The design's txExtraGas(ML-DSA-65): verify weight / 6,250 ps per gas + 16 gas × 3,309 bytes.
 const ML_DSA_65_EXTRA_GAS = 64_640n + 52_944n;
 // The same for SLH-DSA-SHA2-192s: 174,880 + 16 gas × 16,224 bytes.
 const SLH_DSA_EXTRA_GAS = 174_880n + 259_584n;
+// initExtraGas(ML-DSA-65): 16 gas × 1,952 key bytes + 146 gas × 1,963 stored bytes.
+const ML_DSA_65_KEY_GAS = 16n * 1_952n;
+const ML_DSA_65_INIT_GAS = ML_DSA_65_KEY_GAS + 146n * 1_963n;
 
 interface PqSigner {
   address: string;
@@ -40,6 +44,12 @@ interface PqSigner {
 
 function pqSign(signer: PqSigner, message: Uint8Array): Uint8Array {
   return (signer.scheme === SLH_DSA_SHA2_192S ? slh_dsa_sha2_192s : ml_dsa65).sign(message, signer.secretKey);
+}
+
+/** A new PQ account's address: the last 20 bytes of keccak256(domain ‖ scheme ‖ publicKey). */
+function pqAddress(scheme: number, publicKey: Uint8Array): string {
+  const preimage = ethers.concat([ethers.toUtf8Bytes('bifrost/pq-account/address/v1'), new Uint8Array([scheme]), publicKey]);
+  return ethers.getAddress(ethers.dataSlice(ethers.keccak256(preimage), 12));
 }
 
 function u32le(value: number): Uint8Array {
@@ -54,12 +64,15 @@ function u32le(value: number): Uint8Array {
  * explicit and implicit are the data of the extensions after VerifyPqSignature, in order:
  * immortal era, nonce, tip, metadata-hash mode off; spec version, transaction version, genesis
  * hash (CheckGenesis), genesis hash (the immortal era's block) and no metadata hash.
+ * A new PQ account's transactions carry `publicKey` after the signature, and sign it too: it is
+ * appended to the signed message.
  */
 function pqTransaction(
   context: INodeContext,
   signer: PqSigner,
   call: Uint8Array,
   nonce: number,
+  publicKey?: Uint8Array,
 ): string {
   const api = context.polkadotApi;
   const genesis = api.genesisHash.toU8a();
@@ -74,7 +87,7 @@ function pqTransaction(
   const implicationHash = blake2AsU8a(u8aConcat([PQ_EXTENSION_VERSION], call, explicit, implicit), 256);
   const account = hexToU8a(signer.address);
   const signature = ml_dsa65.sign(
-    u8aConcat(stringToU8a('bifrost/pq-account/tx/v1'), account, implicationHash),
+    u8aConcat(stringToU8a('bifrost/pq-account/tx/v1'), account, implicationHash, publicKey ?? new Uint8Array()),
     signer.secretKey,
   );
   const body = u8aConcat(
@@ -83,6 +96,7 @@ function pqTransaction(
     [ML_DSA_65],
     compactToU8a(signature.length),
     signature,
+    publicKey ? u8aConcat([1], compactToU8a(publicKey.length), publicKey) : [0],
     explicit,
     call,
   );
@@ -127,14 +141,17 @@ function envelopeFields(tx: EthTx, signer: PqSigner): ethers.RlpStructuredDatais
 /**
  * Signs `tx` as a wallet does and returns the raw envelope for eth_sendRawTransaction:
  * `0x50 ‖ RLP([...fields, pqSignature])`. The PQ key signs
- * `"bifrost/pq-account/eth-tx/v1" ‖ keccak256(0x50 ‖ RLP(fields))`.
+ * `"bifrost/pq-account/eth-tx/v1" ‖ keccak256(0x50 ‖ RLP(fields))`. A new PQ account's
+ * transactions append `publicKey` after the signature, and sign it as the last field.
  */
-function pqEthTransaction(tx: EthTx, signer: PqSigner): string {
+function pqEthTransaction(tx: EthTx, signer: PqSigner, publicKey?: Uint8Array): string {
   const fields = envelopeFields(tx, signer);
-  const digest = ethers.keccak256(ethers.concat([PQ_TX_TYPE, ethers.encodeRlp(fields)]));
+  const signed = publicKey ? [...fields, publicKey] : fields;
+  const digest = ethers.keccak256(ethers.concat([PQ_TX_TYPE, ethers.encodeRlp(signed)]));
   const message = ethers.concat([ethers.toUtf8Bytes('bifrost/pq-account/eth-tx/v1'), digest]);
   const signature = pqSign(signer, ethers.getBytes(message));
-  return ethers.concat([PQ_TX_TYPE, ethers.encodeRlp([...fields, signature])]);
+  const items = publicKey ? [...fields, signature, publicKey] : [...fields, signature];
+  return ethers.concat([PQ_TX_TYPE, ethers.encodeRlp(items)]);
 }
 
 /** The EIP-1559 transaction a PQ transaction is recorded as: v = 0, r = tag ‖ scheme ‖ from, s = 1. */
@@ -182,12 +199,32 @@ async function ethBalance(context: INodeContext, address: string): Promise<bigin
   return BigInt(await customWeb3Request(context.web3, 'eth_getBalance', [address, 'latest']) as string);
 }
 
-async function txExtraGas(context: INodeContext, scheme: number): Promise<bigint> {
+async function extraGasView(context: INodeContext, view: 'txExtraGas' | 'initExtraGas', scheme: number): Promise<bigint> {
   const out = await context.ethers.call({
     to: PQ_ACCOUNT_ADDRESS,
-    data: PQ_ACCOUNT.encodeFunctionData('txExtraGas', [scheme]),
+    data: PQ_ACCOUNT.encodeFunctionData(view, [scheme]),
   });
-  return PQ_ACCOUNT.decodeFunctionResult('txExtraGas', out)[0];
+  return PQ_ACCOUNT.decodeFunctionResult(view, out)[0];
+}
+
+function txExtraGas(context: INodeContext, scheme: number): Promise<bigint> {
+  return extraGasView(context, 'txExtraGas', scheme);
+}
+
+/** A new PQ account's key and address, funded with 10 BFC by `funder`'s ECDSA key. */
+async function newPqAccount(context: INodeContext, funder: { private: string }, seed: number) {
+  const key = ml_dsa65.keygen(new Uint8Array(32).fill(seed));
+  const signer: PqSigner = { address: pqAddress(ML_DSA_65, key.publicKey), secretKey: key.secretKey, scheme: ML_DSA_65 };
+  const pair = new Keyring({ type: 'ethereum' }).addFromUri(funder.private);
+  await context.polkadotApi.tx.balances.transferKeepAlive(signer.address, 10n * 10n ** 18n).signAndSend(pair);
+  await context.createBlock();
+  return { signer, publicKey: key.publicKey };
+}
+
+/** The account's PQ keys as [scheme, role] pairs and whether ECDSA is disabled. */
+async function pqAccountOf(context: INodeContext, address: string) {
+  const header: any = (await context.polkadotApi.query.pqAccount.pqAccountOf(address)).toJSON();
+  return header && { keys: header.keys, ecdsaDisabled: header.ecdsaDisabled };
 }
 
 async function nonceOf(context: INodeContext, address: string): Promise<number> {
@@ -336,6 +373,31 @@ describeDevNode('pallet_pq_account - PQ-signed transactions', (context) => {
     expect(extra > 100_000_000n).to.equal(true, `extension weight ${extra}`);
   });
 
+  it('a new PQ account starts with its first PQ transaction, which carries its key', async function () {
+    this.timeout(60000);
+    const { signer: fresh, publicKey } = await newPqAccount(context, TEST_CONTROLLERS[0], 11);
+    expect(await pqAccountOf(context, fresh.address)).to.equal(null);
+    const amount = 10n ** 18n;
+    const call = context.polkadotApi.tx.balances.transferKeepAlive(receiver, amount).method.toU8a();
+
+    // Without its key, the account cannot sign.
+    expect(await rejection(context, pqTransaction(context, fresh, call, 0))).to.match(/bad signer|invalid signing address/i);
+
+    const gasPrice = BigInt(await context.web3.eth.getGasPrice());
+    const before = await freeOf(context, fresh.address);
+    const events = await include(context, pqTransaction(context, fresh, call, 0, publicKey));
+    expect(events.map((e) => e.name)).to.include.members(['pqAccount.PqKeySet', 'system.ExtrinsicSuccess']);
+    expect(await pqAccountOf(context, fresh.address)).to.deep.equal({ keys: [['MlDsa65', 'Routine']], ecdsaDisabled: true });
+    // The fee, and the storage charge of its header and key: 146 gas per byte at the gas price.
+    const fee = BigInt(events.find((e) => e.name === 'transactionPayment.TransactionFeePaid')!.data[1]);
+    expect(before - (await freeOf(context, fresh.address))).to.equal(amount + fee + 1_963n * 146n * gasPrice);
+
+    // Later transactions need no key.
+    const next = await include(context, pqTransaction(context, fresh, call, 1));
+    expect(next.map((e) => e.name)).to.include('system.ExtrinsicSuccess');
+    expect(await nonceOf(context, fresh.address)).to.equal(2);
+  });
+
   describe('sent with eth_sendRawTransaction', () => {
     let chainId: bigint;
     let gasPrice: bigint;
@@ -475,6 +537,40 @@ describeDevNode('pallet_pq_account - PQ-signed transactions', (context) => {
       expect(called.logs.map((log) => log.address)).to.deep.equal([contract]);
       const logs = await context.ethers.getLogs({ address: contract, fromBlock: called.blockNumber });
       expect(logs.map((log) => log.transactionHash)).to.deep.equal([called.hash]);
+    });
+
+    it('a new PQ account starts with its first PQ transaction, which carries its key', async function () {
+      this.timeout(60000);
+      const initGas = await extraGasView(context, 'initExtraGas', ML_DSA_65);
+      expect(initGas).to.equal(ML_DSA_65_INIT_GAS);
+      const { signer: fresh, publicKey } = await newPqAccount(context, TEST_CONTROLLERS[0], 12);
+      const before = await ethBalance(context, fresh.address);
+
+      // A wallet that has not seen the account initialized attaches the key to every
+      // transaction; both enter the pool at once, and each one's gas limit covers the init.
+      const txs = [0, 1].map((nonce) => ({
+        chainId, nonce, maxPriorityFeePerGas: 0n, maxFeePerGas: gasPrice,
+        gasLimit: 21_000n + extraGas + initGas, to: receiver, value: 1n, data: '0x',
+      }));
+      const hashes: string[] = [];
+      for (const tx of txs) {
+        hashes.push(await sendRaw(context, pqEthTransaction(tx, fresh, publicKey)));
+      }
+      // The key does not change the hash: it is the record's.
+      expect(hashes).to.deep.equal(txs.map((tx) => pqRecord(tx, fresh).hash));
+      expect(await ethNonce(context, fresh.address, 'pending')).to.equal(2);
+      await context.createBlock();
+
+      // The first initializes the account and pays the init; the second, only its key's bytes.
+      const receipts = await Promise.all(hashes.map((hash) => context.ethers.getTransactionReceipt(hash)));
+      expect(receipts.map((r) => [r!.status, r!.from])).to.deep.equal([[1, fresh.address], [1, fresh.address]]);
+      expect(receipts.map((r) => r!.gasUsed)).to.deep.equal([
+        21_000n + extraGas + initGas,
+        21_000n + extraGas + ML_DSA_65_KEY_GAS,
+      ]);
+      const spent = receipts.reduce((sum, r) => sum + r!.gasUsed * r!.gasPrice + 1n, 0n);
+      expect(await ethBalance(context, fresh.address)).to.equal(before - spent);
+      expect(await pqAccountOf(context, fresh.address)).to.deep.equal({ keys: [['MlDsa65', 'Routine']], ecdsaDisabled: true });
     });
 
     it('rejects a stale, tampered, unauthorized or underpaid PQ transaction', async function () {

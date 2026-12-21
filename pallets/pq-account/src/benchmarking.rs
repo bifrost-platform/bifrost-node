@@ -129,11 +129,11 @@ mod benchmarks {
 		);
 		let key = if s == 1 { &slh } else { &ml };
 		let implication_hash = [7u8; 32];
-		let sig = key.sign(&Pallet::<T>::tx_message(&who, &implication_hash));
+		let sig = key.sign(&Pallet::<T>::tx_message(&who, &implication_hash, None));
 
 		#[block]
 		{
-			Pallet::<T>::authorize_tx(&who, key.scheme(), &sig, &implication_hash, false)
+			Pallet::<T>::authorize_tx(&who, key.scheme(), &sig, None, &implication_hash, false)
 				.map_err(|_| BenchmarkError::Stop("the signature does not verify"))?;
 		}
 

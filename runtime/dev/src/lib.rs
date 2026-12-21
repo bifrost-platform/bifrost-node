@@ -1735,9 +1735,11 @@ bifrost_common_runtime::impl_common_runtime_apis! {
 		fn convert_pq_transaction(
 			envelope: Vec<u8>,
 		) -> Option<(<Block as BlockT>::Extrinsic, H256)> {
-			let (transaction, signature) = pallet_pq_account::eth::decode_envelope(&envelope)?;
+			let (transaction, signature, public) =
+				pallet_pq_account::eth::decode_envelope(&envelope)?;
 			let hash = transaction.hash();
-			let call = pallet_pq_account::Call::<Runtime>::transact { transaction, signature };
+			let call =
+				pallet_pq_account::Call::<Runtime>::transact { transaction, signature, public };
 			Some((UncheckedExtrinsic::new_bare(call.into()), hash))
 		}
 	}
