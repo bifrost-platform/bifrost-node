@@ -30,6 +30,7 @@
     "web3": "4.16.0"
   },
   "devDependencies": {
+    "@noble/post-quantum": "0.8.0",
     "@types/chai": "5.2.3",
     "@types/mocha": "10.0.10",
     "@types/node": "26.6.11",

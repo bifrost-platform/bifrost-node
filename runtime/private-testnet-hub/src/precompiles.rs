@@ -3,7 +3,7 @@ use crate::{CouncilInstance, RelayExecutiveInstance, TechCommitteeInstance};
 use pallet_evm_precompile_blake2::Blake2F;
 use pallet_evm_precompile_bn128::{Bn128Add, Bn128Mul, Bn128Pairing};
 use pallet_evm_precompile_modexp::Modexp;
-use pallet_evm_precompile_simple::{ECRecover, Identity, Ripemd160, Sha256};
+use pallet_evm_precompile_simple::{Identity, Ripemd160, Sha256};
 
 use precompile_balance::BalancePrecompile;
 use precompile_bfc_offences::BfcOffencesPrecompile;
@@ -13,6 +13,9 @@ use precompile_blaze::BlazePrecompile;
 use precompile_btc_registration_pool::BtcRegistrationPoolPrecompile;
 use precompile_btc_socket_queue::BtcSocketQueuePrecompile;
 use precompile_collective::CollectivePrecompile;
+use precompile_pq_account::{GatedECRecover, PqAccountPrecompile};
+use precompile_pq_transaction::PqTransactionPrecompile;
+use precompile_pq_verifier::PqVerifierPrecompile;
 use precompile_relay_manager::RelayManagerPrecompile;
 use precompile_svm_pda::SvmPdaPrecompile;
 use precompile_tranche_investments_v2::TrancheInvestmentsV2Precompile;
@@ -35,7 +38,8 @@ type TranchePermissionsPrecompilesChecks =
 pub type BifrostPrecompilesAt<R> = (
 	// Ethereum precompiles:
 	// We allow DELEGATECALL to stay compliant with Ethereum behavior.
-	PrecompileAt<AddressU64<1>, ECRecover, EthereumPrecompilesChecks>,
+	// `ecrecover` recovers nothing for a signer whose ECDSA is off (pallet-pq-account).
+	PrecompileAt<AddressU64<1>, GatedECRecover<R>, EthereumPrecompilesChecks>,
 	PrecompileAt<AddressU64<2>, Sha256, EthereumPrecompilesChecks>,
 	PrecompileAt<AddressU64<3>, Ripemd160, EthereumPrecompilesChecks>,
 	PrecompileAt<AddressU64<4>, Identity, EthereumPrecompilesChecks>,
@@ -70,6 +74,13 @@ pub type BifrostPrecompilesAt<R> = (
 	// Solana PDA derivation (Agave `find_program_address`) at 0x0900 — a stateless view the hub
 	// uses to predict a Solana spoke's accounts at product creation.
 	PrecompileAt<AddressU64<2304>, SvmPdaPrecompile, BifrostPrecompilesChecks>,
+	// Post-quantum account keys at 0x0A00. Contracts may call the views; key changes still
+	// require msg.sender == tx.origin inside the precompile.
+	PrecompileAt<AddressU64<2560>, PqAccountPrecompile<R>, BifrostPrecompilesChecks>,
+	// PQ signature `verify` (the PQ counterpart of ecrecover) at 0x0A01.
+	PrecompileAt<AddressU64<2561>, PqVerifierPrecompile<R>, BifrostPrecompilesChecks>,
+	// A PQ transaction's extra gas (`txExtraGas`, `initExtraGas`) at 0x0A02.
+	PrecompileAt<AddressU64<2562>, PqTransactionPrecompile<R>, BifrostPrecompilesChecks>,
 	PrecompileAt<AddressU64<8192>, RelayManagerPrecompile<R>, BifrostPrecompilesChecks>,
 	// Bifrost Transaction Payment Precompile at 0x0810 (2064)
 	PrecompileAt<

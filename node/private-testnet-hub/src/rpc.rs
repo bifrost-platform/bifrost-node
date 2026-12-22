@@ -32,6 +32,10 @@ pub use sc_client_api::{AuxStore, BlockOf, BlockchainEvents};
 use sc_consensus_manual_seal::rpc::{ManualSeal, ManualSealApiServer};
 use sc_transaction_pool_api::TransactionPool;
 
+/// [`DefaultEthConfig`] plus PQ transactions: `eth_sendRawTransaction` accepts their envelope
+/// (type `0x50`), and the pool views show their sender, which their record's signature names.
+pub type PqEthConfig<C, BE> = pq_account_client::PqEthConfig<DefaultEthConfig<C, BE>>;
+
 /// Instantiate all full RPC extensions.
 pub fn create_full<C, P, BE, SC, CIDP>(
 	deps: FullDevDeps<C, P, BE, SC, CIDP>,
@@ -59,6 +63,7 @@ where
 	C::Api: fp_rpc::EthereumRuntimeRPCApi<Block>,
 	C::Api: fp_rpc::ConvertTransactionRuntimeApi<Block>,
 	C::Api: fp_rpc_txpool::TxPoolRuntimeApi<Block>,
+	C::Api: pallet_pq_transaction::PqTransactionApi<Block>,
 	C::Api: AuraApi<Block, AuraId>,
 	P: TransactionPool<Block = Block, Hash = <Block as BlockT>::Hash> + ?Sized + 'static,
 	SC: SelectChain<Block> + 'static,
@@ -182,7 +187,12 @@ where
 	io.merge(Web3::new(&client_version).into_rpc()).ok();
 
 	if ethapi_cmd.contains(&EthApiCmd::Txpool) {
-		io.merge(TxPool::new(Arc::clone(&client), graph.clone()).into_rpc()).ok();
+		io.merge(
+			TxPool::new(Arc::clone(&client), graph.clone())
+				.replace_config::<PqEthConfig<C, BE>>()
+				.into_rpc(),
+		)
+		.ok();
 	}
 
 	// Nor any signers
@@ -200,7 +210,7 @@ where
 	let convert_transaction: Option<Never> = None;
 
 	io.merge(
-		Eth::<_, _, _, _, _, _, DefaultEthConfig<C, BE>>::new(
+		Eth::<_, _, _, _, _, _, PqEthConfig<C, BE>>::new(
 			Arc::clone(&client),
 			Arc::clone(&pool),
 			convert_transaction,
@@ -221,7 +231,7 @@ where
 			pending_create_inherent_data_providers,
 			Some(Box::new(AuraConsensusDataProvider::new(client.clone()))),
 		)
-		.replace_config::<DefaultEthConfig<C, BE>>()
+		.replace_config::<PqEthConfig<C, BE>>()
 		.into_rpc(),
 	)
 	.ok();

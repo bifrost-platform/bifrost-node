@@ -1,7 +1,7 @@
 // Build both the Native Rust binary and the WASM binary.
 #![cfg_attr(not(feature = "std"), no_std)]
 #![warn(unused_crate_dependencies)]
-#![recursion_limit = "256"]
+#![recursion_limit = "512"]
 
 // Make the WASM binary available.
 #[cfg(feature = "std")]
@@ -100,10 +100,15 @@ pub type Precompiles = BifrostPrecompiles<Runtime>;
 /// Block type as expected by this runtime.
 pub type Block = generic::Block<Header, UncheckedExtrinsic>;
 
-/// The `TransactionExtension` to the basic transaction logic.
+/// The `TransactionExtension` to the basic transaction logic. `CheckEcdsaSigner` refuses these
+/// ECDSA-signed transactions once the signer's ECDSA is off; it carries no data. It is nested
+/// with `CheckBlockedOrigin` because extension tuples stop at 12; the encoding is the same.
 pub type TxExtension = (
 	frame_system::AuthorizeCall<Runtime>,
-	bifrost_common_runtime::extensions::CheckBlockedOrigin<Runtime, RuntimeCall>,
+	(
+		bifrost_common_runtime::extensions::CheckBlockedOrigin<Runtime, RuntimeCall>,
+		pallet_pq_transaction::CheckEcdsaSigner<Runtime>,
+	),
 	frame_system::CheckNonZeroSender<Runtime>,
 	frame_system::CheckSpecVersion<Runtime>,
 	frame_system::CheckTxVersion<Runtime>,
@@ -116,9 +121,36 @@ pub type TxExtension = (
 	frame_system::WeightReclaim<Runtime>,
 );
 
+/// The pipeline of PQ-signed transactions: extrinsic v5 general transactions with extension
+/// version 1. `VerifyPqSignature` comes first and sets the signed origin; the rest is
+/// `TxExtension` without `AuthorizeCall`, which serves unsigned general transactions, and
+/// `CheckEcdsaSigner`, which is for ECDSA signers only.
+pub type TxExtensionV1 = sp_runtime::traits::PipelineAtVers<
+	1,
+	(
+		pallet_pq_transaction::VerifyPqSignature<Runtime>,
+		bifrost_common_runtime::extensions::CheckBlockedOrigin<Runtime, RuntimeCall>,
+		frame_system::CheckNonZeroSender<Runtime>,
+		frame_system::CheckSpecVersion<Runtime>,
+		frame_system::CheckTxVersion<Runtime>,
+		frame_system::CheckGenesis<Runtime>,
+		frame_system::CheckEra<Runtime>,
+		frame_system::CheckNonce<Runtime>,
+		frame_system::CheckWeight<Runtime>,
+		pallet_transaction_payment::ChargeTransactionPayment<Runtime>,
+		frame_metadata_hash_extension::CheckMetadataHash<Runtime>,
+		frame_system::WeightReclaim<Runtime>,
+	),
+>;
+
 /// Unchecked extrinsic type as expected by this runtime.
-pub type UncheckedExtrinsic =
-	fp_self_contained::UncheckedExtrinsic<Address, RuntimeCall, Signature, TxExtension>;
+pub type UncheckedExtrinsic = fp_self_contained::UncheckedExtrinsic<
+	Address,
+	RuntimeCall,
+	Signature,
+	TxExtension,
+	TxExtensionV1,
+>;
 
 /// Every precompile address in this runtime's precompile set, as `H160`.
 pub struct PrecompileAddresses;
@@ -869,7 +901,11 @@ where
 	fn create_extension() -> TxExtension {
 		(
 			frame_system::AuthorizeCall::<Runtime>::new(),
-			bifrost_common_runtime::extensions::CheckBlockedOrigin::<Runtime, RuntimeCall>::new(),
+			(
+				bifrost_common_runtime::extensions::CheckBlockedOrigin::<Runtime, RuntimeCall>::new(
+				),
+				pallet_pq_transaction::CheckEcdsaSigner::<Runtime>::new(),
+			),
 			frame_system::CheckNonZeroSender::<Runtime>::new(),
 			frame_system::CheckSpecVersion::<Runtime>::new(),
 			frame_system::CheckTxVersion::<Runtime>::new(),
@@ -1430,6 +1466,47 @@ impl pallet_tranche_tx_registry_v2::Config for Runtime {
 	type BenchmarkHelper = TrancheV2BenchmarkHelper;
 }
 
+/// Storage charge per byte of PQ key data: the EVM storage gas for one byte
+/// (`GasLimitStorageGrowthRatio`) at the current EVM gas price, so registering through the
+/// extrinsic costs the same storage as through the precompile.
+pub struct PqStorageFeePerByte;
+impl Get<Balance> for PqStorageFeePerByte {
+	fn get() -> Balance {
+		let (gas_price, _) = <Runtime as pallet_evm::Config>::FeeCalculator::min_gas_price();
+		gas_price
+			.saturating_mul(GasLimitStorageGrowthRatio::get().into())
+			.try_into()
+			.unwrap_or(Balance::MAX)
+	}
+}
+
+/// Must hold PQ keys before the ECDSA freeze, so the chain can still be governed after it: the
+/// sudo key and the Council and Technical Committee members.
+pub struct PqFreezeGuardians;
+impl Get<Vec<AccountId>> for PqFreezeGuardians {
+	fn get() -> Vec<AccountId> {
+		pallet_sudo::Key::<Runtime>::get()
+			.into_iter()
+			.chain(pallet_collective::Members::<Runtime, CouncilInstance>::get())
+			.chain(pallet_collective::Members::<Runtime, TechCommitteeInstance>::get())
+			.collect()
+	}
+}
+
+impl pallet_pq_account::Config for Runtime {
+	type Currency = Balances;
+	type OnStorageCharge = DealWithFees<Runtime>;
+	type StorageFeePerByte = PqStorageFeePerByte;
+	type GovernanceOrigin = EnsureRoot<AccountId>;
+	type HasCode = pallet_pq_transaction::HasEvmCode<Runtime>;
+	type FreezeGuardians = PqFreezeGuardians;
+	type WeightInfo = pallet_pq_account::weights::SubstrateWeight<Runtime>;
+}
+
+impl pallet_pq_transaction::Config for Runtime {
+	type EthereumOrigin = pallet_ethereum::EnsureEthereumTransaction;
+}
+
 impl pallet_tranche_custom_flows::Config for Runtime {
 	// Shares one recorder identity with pallet-tranche-tx-registry.
 	type RecorderOrigin = pallet_tranche_tx_registry::EnsureTxRecorder<Runtime>;
@@ -1651,6 +1728,12 @@ mod runtime {
 	#[runtime::pallet_index(87)]
 	pub type TrancheTxRegistryV3 = pallet_tranche_tx_registry_v3;
 
+	#[runtime::pallet_index(88)]
+	pub type PqAccount = pallet_pq_account;
+
+	#[runtime::pallet_index(89)]
+	pub type PqTransaction = pallet_pq_transaction;
+
 	#[runtime::pallet_index(99)]
 	pub type Sudo = pallet_sudo;
 
@@ -1682,11 +1765,27 @@ mod benches {
 		[pallet_tranche_tx_registry_v2, TrancheTxRegistryV2]
 		[pallet_tranche_custom_flows, TrancheCustomFlows]
 		[pallet_tranche_tx_registry_v3, TrancheTxRegistryV3]
+		[pallet_pq_account, PqAccount]
 	);
 }
 
-bifrost_common_runtime::impl_common_runtime_apis!();
-bifrost_common_runtime::impl_self_contained_call!();
+bifrost_common_runtime::impl_common_runtime_apis! {
+	pq_transaction: PqTransaction;
+
+	impl pallet_pq_transaction::PqTransactionApi<Block> for Runtime {
+		fn convert_pq_transaction(
+			envelope: Vec<u8>,
+		) -> Option<(<Block as BlockT>::Extrinsic, H256)> {
+			let (transaction, signature, public) =
+				pq_signatures::eth::decode_envelope(&envelope)?;
+			let hash = transaction.hash();
+			let call =
+				pallet_pq_transaction::Call::<Runtime>::transact { transaction, signature, public };
+			Some((UncheckedExtrinsic::new_bare(call.into()), hash))
+		}
+	}
+}
+bifrost_common_runtime::impl_self_contained_call! { pq_transaction: PqTransaction }
 
 #[cfg(test)]
 mod fee_tests {
