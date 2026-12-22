@@ -1,6 +1,15 @@
+/// `impl_self_contained_call!{}` makes `pallet_ethereum::Call::transact` self-contained.
+/// `impl_self_contained_call!{ pq_transaction: PqTransaction }` also makes
+/// `pallet_pq_transaction`'s `transact` self-contained (PQ transactions sent through
+/// `eth_sendRawTransaction`), with the same blocklist and call-filter checks, and checks Ethereum
+/// transactions with `check_ethereum_self_contained`: it refuses one that carries a PQ
+/// transaction's record signature, comes from a signer whose ECDSA is off or carries such a
+/// signer's EIP-7702 authorization.
 #[macro_export]
 macro_rules! impl_self_contained_call {
-	{} => {
+	(@check_ethereum $call:ident) => { $call.check_self_contained() };
+	(@check_ethereum $call:ident, $pq:ident) => { $pq::check_ethereum_self_contained($call) };
+	{ $(pq_transaction: $pq:ident)? } => {
 		// Some kind of ethereum transaction wrapper over FRAME
 		// Dispatch every ethereum call by the self contained logic
 		// Otherwise dispatch the general FRAME logic
@@ -10,6 +19,7 @@ macro_rules! impl_self_contained_call {
 			fn is_self_contained(&self) -> bool {
 				match self {
 					RuntimeCall::Ethereum(call) => call.is_self_contained(),
+					$(RuntimeCall::$pq(call) => call.is_self_contained(),)?
 					_ => false,
 				}
 			}
@@ -17,7 +27,7 @@ macro_rules! impl_self_contained_call {
 			fn check_self_contained(&self) -> Option<Result<Self::SignedInfo, TransactionValidityError>> {
                 match self {
                     RuntimeCall::Ethereum(call) => {
-                        match call.check_self_contained()? {
+                        match $crate::impl_self_contained_call!(@check_ethereum call $(, $pq)?)? {
                             Ok(signer) => {
                                 let signer_account: AccountId = signer.into();
                                 if pallet_bfc_utility::Pallet::<Runtime>::is_blocked_account(&signer_account) {
@@ -32,6 +42,22 @@ macro_rules! impl_self_contained_call {
                             }
                         }
                     },
+                    $(
+                    RuntimeCall::$pq(call) => {
+                        match call.check_self_contained()? {
+                            Ok(signer) => {
+                                let signer_account: AccountId = signer.into();
+                                if pallet_bfc_utility::Pallet::<Runtime>::is_blocked_account(&signer_account) {
+                                    return Some(Err(TransactionValidityError::Invalid(
+                                        sp_runtime::transaction_validity::InvalidTransaction::BadSigner,
+                                    )));
+                                }
+                                Some(Ok(signer))
+                            },
+                            Err(error) => Some(Err(error)),
+                        }
+                    },
+                    )?
                     _ => None,
                 }
             }
@@ -51,6 +77,14 @@ macro_rules! impl_self_contained_call {
 						}
 						call.validate_self_contained(info, dispatch_info, len)
 					},
+					$(
+					RuntimeCall::$pq(call) => {
+						if !<<Runtime as frame_system::Config>::BaseCallFilter as frame_support::traits::Contains<RuntimeCall>>::contains(self) {
+							return Some(Err(sp_runtime::transaction_validity::InvalidTransaction::Call.into()));
+						}
+						call.validate_self_contained(info, dispatch_info, len)
+					},
+					)?
 					_ => None,
 				}
 			}
@@ -70,6 +104,14 @@ macro_rules! impl_self_contained_call {
 						}
 						call.pre_dispatch_self_contained(info, dispatch_info, len)
 					},
+					$(
+					RuntimeCall::$pq(call) => {
+						if !<<Runtime as frame_system::Config>::BaseCallFilter as frame_support::traits::Contains<RuntimeCall>>::contains(self) {
+							return Some(Err(sp_runtime::transaction_validity::InvalidTransaction::Call.into()));
+						}
+						call.pre_dispatch_self_contained(info, dispatch_info, len)
+					},
+					)?
 					_ => None,
 				}
 			}
@@ -82,6 +124,11 @@ macro_rules! impl_self_contained_call {
 					call @ RuntimeCall::Ethereum(pallet_ethereum::Call::transact { .. }) => Some(
 						call.dispatch(RuntimeOrigin::from(pallet_ethereum::RawOrigin::EthereumTransaction(info))),
 					),
+					$(
+					RuntimeCall::$pq(call) if call.is_self_contained() => Some(
+						RuntimeCall::$pq(call).dispatch(RuntimeOrigin::from(pallet_ethereum::RawOrigin::EthereumTransaction(info))),
+					),
+					)?
 					_ => None,
 				}
 			}
