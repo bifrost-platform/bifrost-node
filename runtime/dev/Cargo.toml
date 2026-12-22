@@ -103,6 +103,9 @@ pallet-tranche-tx-registry = { workspace = true }
 pallet-tranche-tx-registry-v2 = { workspace = true }
 pallet-tranche-custom-flows = { workspace = true }
 pallet-tranche-tx-registry-v3 = { workspace = true }
+pallet-pq-account = { workspace = true }
+pallet-pq-transaction = { workspace = true }
+pq-signatures = { workspace = true }
 
 # Precompiled Contracts
 pallet-evm-precompile-simple = { workspace = true }
@@ -129,6 +132,9 @@ precompile-tranche-tx-registry-v2 = { workspace = true }
 precompile-tranche-custom-flows = { workspace = true }
 precompile-tranche-tx-registry-v3 = { workspace = true }
 precompile-svm-pda = { workspace = true }
+precompile-pq-account = { workspace = true }
+precompile-pq-transaction = { workspace = true }
+precompile-pq-verifier = { workspace = true }
 
 [build-dependencies]
 substrate-wasm-builder = { workspace = true, optional = true }
@@ -181,6 +187,9 @@ std = [
 	"pallet-tranche-tx-registry-v2/std",
 	"pallet-tranche-custom-flows/std",
 	"pallet-tranche-tx-registry-v3/std",
+	"pallet-pq-account/std",
+	"pallet-pq-transaction/std",
+	"pq-signatures/std",
 	"pallet-im-online/std",
 	"pallet-offences/std",
 	"pallet-identity/std",
@@ -230,12 +239,17 @@ std = [
 	"precompile-tranche-custom-flows/std",
 	"precompile-tranche-tx-registry-v3/std",
 	"precompile-svm-pda/std",
+	"precompile-pq-account/std",
+	"precompile-pq-transaction/std",
+	"precompile-pq-verifier/std",
 	"substrate-wasm-builder",
 	"pallet-migrations/std",
 ]
 evm-tracing = ["evm-tracer"]
 runtime-wasm = []
 runtime-benchmarks = [
+	"pallet-pq-account/runtime-benchmarks",
+	"pallet-pq-transaction/runtime-benchmarks",
 	"sp-runtime/runtime-benchmarks",
 	"frame-benchmarking/runtime-benchmarks",
 	"frame-support/runtime-benchmarks",

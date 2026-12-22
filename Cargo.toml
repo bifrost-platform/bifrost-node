@@ -153,6 +153,15 @@ pallet-oracle-registry = { default-features = false, path = "pallets/oracle-regi
 pallet-cccp-relay-queue = { default-features = false, path = "pallets/cccp-relay-queue" }
 pallet-permissioned-authority = { default-features = false, path = "pallets/permissioned-authority" }
 
+# Post-quantum signatures (gleipnir)
+pallet-pq-account = { default-features = false, git = "https://github.com/bifrost-platform/gleipnir", tag = "v0.1.0" }
+pallet-pq-transaction = { default-features = false, git = "https://github.com/bifrost-platform/gleipnir", tag = "v0.1.0" }
+pq-account-client = { git = "https://github.com/bifrost-platform/gleipnir", tag = "v0.1.0" }
+pq-signatures = { default-features = false, git = "https://github.com/bifrost-platform/gleipnir", tag = "v0.1.0" }
+precompile-pq-account = { default-features = false, git = "https://github.com/bifrost-platform/gleipnir", tag = "v0.1.0" }
+precompile-pq-transaction = { default-features = false, git = "https://github.com/bifrost-platform/gleipnir", tag = "v0.1.0" }
+precompile-pq-verifier = { default-features = false, git = "https://github.com/bifrost-platform/gleipnir", tag = "v0.1.0" }
+
 # OmniFi tranche-system Pallets
 pallet-tranche-system = { default-features = false, path = "pallets/omnifi/tranche-system" }
 pallet-tranche-custom-flows = { default-features = false, path = "pallets/omnifi/tranche-custom-flows" }
