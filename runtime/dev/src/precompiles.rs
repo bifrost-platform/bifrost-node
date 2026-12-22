@@ -3,7 +3,7 @@ use crate::{CouncilInstance, RelayExecutiveInstance, TechCommitteeInstance};
 use pallet_evm_precompile_blake2::Blake2F;
 use pallet_evm_precompile_bn128::{Bn128Add, Bn128Mul, Bn128Pairing};
 use pallet_evm_precompile_modexp::Modexp;
-use pallet_evm_precompile_simple::{ECRecover, Identity, Ripemd160, Sha256};
+use pallet_evm_precompile_simple::{Identity, Ripemd160, Sha256};
 
 use precompile_balance::BalancePrecompile;
 use precompile_bfc_offences::BfcOffencesPrecompile;
@@ -14,7 +14,7 @@ use precompile_btc_registration_pool::BtcRegistrationPoolPrecompile;
 use precompile_btc_socket_queue::BtcSocketQueuePrecompile;
 use precompile_collective::CollectivePrecompile;
 use precompile_governance::GovernancePrecompile;
-use precompile_pq_account::PqAccountPrecompile;
+use precompile_pq_account::{GatedECRecover, PqAccountPrecompile};
 use precompile_pq_transaction::PqTransactionPrecompile;
 use precompile_pq_verifier::PqVerifierPrecompile;
 use precompile_relay_manager::RelayManagerPrecompile;
@@ -47,7 +47,8 @@ type TranchePermissionsPrecompilesChecks =
 pub type BifrostPrecompilesAt<R> = (
 	// Ethereum precompiles:
 	// We allow DELEGATECALL to stay compliant with Ethereum behavior.
-	PrecompileAt<AddressU64<1>, ECRecover, EthereumPrecompilesChecks>,
+	// `ecrecover` recovers nothing for a signer whose ECDSA is off (pallet-pq-account).
+	PrecompileAt<AddressU64<1>, GatedECRecover<R>, EthereumPrecompilesChecks>,
 	PrecompileAt<AddressU64<2>, Sha256, EthereumPrecompilesChecks>,
 	PrecompileAt<AddressU64<3>, Ripemd160, EthereumPrecompilesChecks>,
 	PrecompileAt<AddressU64<4>, Identity, EthereumPrecompilesChecks>,

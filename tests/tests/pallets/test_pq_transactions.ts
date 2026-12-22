@@ -11,6 +11,7 @@ import { TEST_CONTROLLERS } from '../../constants/keys';
 import { describeDevNode, INodeContext } from '../set_dev_node';
 import { customWeb3Request } from '../providers';
 import { createTransaction } from '../transactions';
+import { getExtrinsicResult } from '../extrinsics';
 import { sleep } from '../utils';
 
 const ML_DSA_65 = 1;
@@ -28,14 +29,15 @@ const PQ_VERIFIER = new ethers.Interface([
   'function verifyWithKey(bytes publicKey, bytes32 hash, uint8 scheme, bytes signature) view returns (bool)',
 ]);
 const PQ_TRANSACTION_ADDRESS = '0x0000000000000000000000000000000000000A02';
+const ECRECOVER_ADDRESS = '0x0000000000000000000000000000000000000001';
 const PQ_TRANSACTION = new ethers.Interface([
   'function txExtraGas(uint8 scheme) view returns (uint64)',
   'function initExtraGas(uint8 scheme) view returns (uint64)',
 ]);
 // The design's txExtraGas(ML-DSA-65): verify weight / 6,250 ps per gas + 16 gas × 3,309 bytes.
-const ML_DSA_65_EXTRA_GAS = 64_480n + 52_944n;
-// The same for SLH-DSA-SHA2-192s: 177,920 + 16 gas × 16,224 bytes.
-const SLH_DSA_EXTRA_GAS = 177_920n + 259_584n;
+const ML_DSA_65_EXTRA_GAS = 64_800n + 52_944n;
+// The same for SLH-DSA-SHA2-192s: 178,720 + 16 gas × 16,224 bytes.
+const SLH_DSA_EXTRA_GAS = 178_720n + 259_584n;
 // initExtraGas(ML-DSA-65): 16 gas × 1,952 key bytes + 146 gas × 1,963 stored bytes.
 const ML_DSA_65_KEY_GAS = 16n * 1_952n;
 const ML_DSA_65_INIT_GAS = ML_DSA_65_KEY_GAS + 146n * 1_963n;
@@ -296,6 +298,37 @@ async function subscribe(context: INodeContext, params: any[]) {
     };
   });
   return sub;
+}
+
+/** The reason `promise` (a submission) failed. */
+async function failure(promise: Promise<unknown>): Promise<string> {
+  try {
+    await promise;
+  } catch (e: any) {
+    return e.message;
+  }
+  return expect.fail('it went through');
+}
+
+/** What `ecrecover` (address 1) recovers from `account`'s ECDSA signature, or null for nothing. */
+async function ecrecover(context: INodeContext, account: { private: string }): Promise<string | null> {
+  const hash = ethers.keccak256('0x1234');
+  const sig = new ethers.SigningKey(account.private).sign(hash);
+  const data = ethers.concat([hash, ethers.zeroPadValue(ethers.toBeHex(sig.v), 32), sig.r, sig.s]);
+  const out = await customWeb3Request(context.web3, 'eth_call', [{ to: ECRECOVER_ADDRESS, data }, 'latest']) as string;
+  return out === '0x' ? null : ethers.getAddress(ethers.dataSlice(out, 12));
+}
+
+/** A raw ECDSA-signed transfer of 1 wei from `account`. */
+function ecdsaTransfer(context: INodeContext, account: { public: string, private: string }) {
+  return createTransaction(context, {
+    from: account.public,
+    privateKey: account.private,
+    to: TEST_CONTROLLERS[9].public,
+    value: '0x1',
+    gas: 21_000,
+    gasPrice: 1_000_000_000_000,
+  });
 }
 
 async function waitFor(sub: { results: any[] }, count: number, timeoutMs = 10_000) {
@@ -627,7 +660,7 @@ describeDevNode('pallet_pq_account - PQ-signed transactions', (context) => {
         to: PQ_VERIFIER_ADDRESS,
         data: PQ_VERIFIER.encodeFunctionData('verify', [dorothy.public, hash, ML_DSA_65, signature]),
       });
-      expect(gas > 21_000n + 64_480n).to.equal(true, `gas ${gas}`);
+      expect(gas > 21_000n + 64_800n).to.equal(true, `gas ${gas}`);
 
       // A contract calling verify: a proxy that STATICCALLs 0x0A01 with its calldata, then
       // returns the result or reverts with it.
@@ -687,7 +720,12 @@ describeDevNode('pallet_pq_account - PQ-signed transactions', (context) => {
       it('pending: by hash, eth_pendingTransactions, txpool_*, nonce, pending block, filter, subscription', async function () {
         this.timeout(60000);
         // The pool prunes sealed transactions asynchronously, and txpool_status counts them till then.
-        for (let i = 0; i < 50 && (await rpc('txpool_status')).pending !== '0x0'; i++) await sleep(100);
+        // Under load an earlier test's transaction can also miss its block: seal it here.
+        for (let i = 0; i < 100 && (await rpc('txpool_status')).pending !== '0x0'; i++) {
+          if (i % 25 === 24) await context.createBlock();
+          await sleep(100);
+        }
+        expect((await rpc('txpool_status')).pending).to.equal('0x0');
         filters = {
           pending: await rpc('eth_newPendingTransactionFilter'),
           logs: await rpc('eth_newFilter', [{ address: counter }]),
@@ -834,5 +872,104 @@ describeDevNode('pallet_pq_account - PQ-signed transactions', (context) => {
         expect(await rpc('trace_filter', [{ ...range, fromAddress: [dorothy.public] }])).to.deep.equal(traces.slice(1));
       });
     });
+  });
+});
+
+describeDevNode('pallet_pq_account - turning ECDSA off', (context) => {
+  const owner = TEST_CONTROLLERS[5];
+  const other = TEST_CONTROLLERS[6];
+  const key = ml_dsa65.keygen(new Uint8Array(32).fill(21));
+  const signer: PqSigner = { address: owner.public, secretKey: key.secretKey, scheme: ML_DSA_65 };
+
+  before('register an ML-DSA Routine key with the ECDSA key', async function () {
+    this.timeout(60000);
+    await registerRoutineKey(context, owner, signer, key.publicKey);
+  });
+
+  it('stops its ECDSA transactions, EIP-7702 authorizations and ecrecover results, not its PQ ones', async function () {
+    this.timeout(120000);
+    const api = context.polkadotApi;
+    const pair = new Keyring({ type: 'ethereum' }).addFromUri(owner.private);
+    expect(await ecrecover(context, owner)).to.equal(owner.public);
+
+    // `auth_sig` over "pq-account/auth/v1" ‖ genesis ‖ account ‖ nonce ‖ DisableEcdsa (0x02).
+    const auth = pqSign(signer, u8aConcat(
+      stringToU8a('pq-account/auth/v1'), api.genesisHash.toU8a(), hexToU8a(owner.public), u32le(0), [2],
+    ));
+    await api.tx.pqAccount.disableEcdsa('MlDsa65', u8aToHex(auth)).signAndSend(pair);
+    await context.createBlock();
+    expect(await getExtrinsicResult(context, 'pqAccount', 'disableEcdsa')).to.equal(null);
+    expect((await pqAccountOf(context, owner.public)).ecdsaDisabled).to.equal(true);
+
+    expect(await failure(api.tx.system.remark('0x01').signAndSend(pair))).to.include('Invalid signing address');
+    expect(await rawRejection(context, await ecdsaTransfer(context, owner))).to.include('invalid sender');
+    expect(await ecrecover(context, owner)).to.equal(null);
+
+    const chainId = (await context.ethers.getNetwork()).chainId;
+    const gasPrice = BigInt(await context.web3.eth.getGasPrice());
+    const authorization = await new ethers.Wallet(owner.private).authorize({
+      address: other.public, nonce: await ethNonce(context, owner.public), chainId,
+    });
+    const delegation = await new ethers.Wallet(other.private).signTransaction({
+      type: 4, chainId, nonce: await ethNonce(context, other.public), maxFeePerGas: gasPrice,
+      maxPriorityFeePerGas: 0n, gasLimit: 100_000n, to: other.public, authorizationList: [authorization],
+    });
+    expect(await rawRejection(context, delegation)).to.include('invalid sender');
+
+    // Its PQ key still signs.
+    const tx: EthTx = {
+      chainId, nonce: await ethNonce(context, owner.public), maxPriorityFeePerGas: 0n, maxFeePerGas: gasPrice,
+      gasLimit: 21_000n + await txExtraGas(context, ML_DSA_65), to: other.public, value: 1n, data: '0x',
+    };
+    const hash = await sendRaw(context, pqEthTransaction(tx, signer));
+    await context.createBlock();
+    expect((await context.ethers.getTransactionReceipt(hash))!.status).to.equal(1);
+  });
+});
+
+describeDevNode('pallet_pq_account - the ECDSA freeze', (context) => {
+  // Sudo, Council and Technical Committee: Alith, Baltathar and Charleth.
+  const guardians = TEST_CONTROLLERS.slice(0, 3);
+  const keys = guardians.map((_, i) => ml_dsa65.keygen(new Uint8Array(32).fill(31 + i)));
+  const legacy = TEST_CONTROLLERS[4];
+
+  async function freeze(at: number): Promise<string | null> {
+    const alith = new Keyring({ type: 'ethereum' }).addFromUri(guardians[0].private);
+    const api = context.polkadotApi;
+    await api.tx.sudo.sudo(api.tx.pqAccount.freezeEcdsa(at)).signAndSend(alith);
+    await context.createBlock();
+    return getExtrinsicResult(context, 'sudo', 'sudo');
+  }
+
+  async function blockNumber(): Promise<number> {
+    return (await context.polkadotApi.rpc.chain.getHeader()).number.toNumber();
+  }
+
+  it('is refused until every guardian holds PQ keys, then blocks every ECDSA signature', async function () {
+    this.timeout(180000);
+    const api = context.polkadotApi;
+    expect(await freeze(await blockNumber() + 10)).to.equal('GuardianWithoutPqKeys');
+
+    for (const [i, guardian] of guardians.entries()) {
+      const signer: PqSigner = { address: guardian.public, secretKey: keys[i].secretKey, scheme: ML_DSA_65 };
+      await registerRoutineKey(context, guardian, signer, keys[i].publicKey);
+    }
+    const at = await blockNumber() + 3;
+    expect(await freeze(at)).to.equal(null);
+    expect((await api.query.pqAccount.ecdsaFreezeAt() as any).toJSON()).to.equal(at);
+    expect(await ecrecover(context, legacy)).to.equal(legacy.public);
+
+    while (await blockNumber() < at) await context.createBlock();
+    const alith = new Keyring({ type: 'ethereum' }).addFromUri(guardians[0].private);
+    expect(await failure(api.tx.system.remark('0x01').signAndSend(alith))).to.include('Invalid signing address');
+    expect(await rawRejection(context, await ecdsaTransfer(context, legacy))).to.include('invalid sender');
+    expect(await ecrecover(context, legacy)).to.equal(null);
+
+    // The sudo key still governs, with its PQ key.
+    const alithSigner: PqSigner = { address: guardians[0].public, secretKey: keys[0].secretKey, scheme: ML_DSA_65 };
+    const call = api.tx.sudo.sudo(api.tx.system.remark('0x01')).method.toU8a();
+    const events = await include(context, pqTransaction(context, alithSigner, call, await nonceOf(context, guardians[0].public)));
+    expect(events.map((e) => e.name)).to.include('sudo.Sudid');
+    expect(events.find((e) => e.name === 'sudo.Sudid')!.data[0]).to.deep.equal({ ok: null });
   });
 });

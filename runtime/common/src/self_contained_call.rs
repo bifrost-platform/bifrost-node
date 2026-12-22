@@ -1,10 +1,14 @@
 /// `impl_self_contained_call!{}` makes `pallet_ethereum::Call::transact` self-contained.
 /// `impl_self_contained_call!{ pq_transaction: PqTransaction }` also makes
 /// `pallet_pq_transaction`'s `transact` self-contained (PQ transactions sent through
-/// `eth_sendRawTransaction`), with the same blocklist and call-filter checks, and refuses an
-/// Ethereum transaction that carries a PQ transaction's record signature.
+/// `eth_sendRawTransaction`), with the same blocklist and call-filter checks, and checks Ethereum
+/// transactions with `check_ethereum_self_contained`: it refuses one that carries a PQ
+/// transaction's record signature, comes from a signer whose ECDSA is off or carries such a
+/// signer's EIP-7702 authorization.
 #[macro_export]
 macro_rules! impl_self_contained_call {
+	(@check_ethereum $call:ident) => { $call.check_self_contained() };
+	(@check_ethereum $call:ident, $pq:ident) => { $pq::check_ethereum_self_contained($call) };
 	{ $(pq_transaction: $pq:ident)? } => {
 		// Some kind of ethereum transaction wrapper over FRAME
 		// Dispatch every ethereum call by the self contained logic
@@ -23,18 +27,7 @@ macro_rules! impl_self_contained_call {
 			fn check_self_contained(&self) -> Option<Result<Self::SignedInfo, TransactionValidityError>> {
                 match self {
                     RuntimeCall::Ethereum(call) => {
-                        $(
-                        // Only a PQ transaction's record carries this signature, so the
-                        // record's sender is always its PQ signer.
-                        if let pallet_ethereum::Call::transact { transaction } = call {
-                            if $pq::is_pq_record(transaction) {
-                                return Some(Err(TransactionValidityError::Invalid(
-                                    sp_runtime::transaction_validity::InvalidTransaction::BadSigner,
-                                )));
-                            }
-                        }
-                        )?
-                        match call.check_self_contained()? {
+                        match $crate::impl_self_contained_call!(@check_ethereum call $(, $pq)?)? {
                             Ok(signer) => {
                                 let signer_account: AccountId = signer.into();
                                 if pallet_bfc_utility::Pallet::<Runtime>::is_blocked_account(&signer_account) {

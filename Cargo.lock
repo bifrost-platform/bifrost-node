@@ -1140,8 +1140,9 @@ dependencies = [
  "pallet-bfc-staking",
  "pallet-ethereum",
  "pallet-im-online",
- "pallet-pq-account",
+ "pallet-pq-transaction",
  "pallet-transaction-payment-rpc",
+ "pq-account-client",
  "sc-basic-authorship",
  "sc-chain-spec",
  "sc-client-api",
@@ -1225,6 +1226,7 @@ dependencies = [
  "pallet-offences",
  "pallet-oracle-registry",
  "pallet-pq-account",
+ "pallet-pq-transaction",
  "pallet-preimage",
  "pallet-relay-manager",
  "pallet-safe-mode",
@@ -1246,6 +1248,7 @@ dependencies = [
  "pallet-tx-pause",
  "pallet-utility",
  "parity-scale-codec",
+ "pq-signatures",
  "precompile-balance",
  "precompile-bfc-offences",
  "precompile-bfc-staking",
@@ -1256,6 +1259,8 @@ dependencies = [
  "precompile-collective",
  "precompile-governance",
  "precompile-pq-account",
+ "precompile-pq-transaction",
+ "precompile-pq-verifier",
  "precompile-relay-manager",
  "precompile-svm-pda",
  "precompile-tranche-custom-flows",
@@ -9190,22 +9195,34 @@ dependencies = [
 
 [[package]]
 name = "pallet-pq-account"
-version = "1.0.0"
+version = "0.1.0"
+source = "git+https://github.com/bifrost-platform/gleipnir?tag=v0.1.0#42f0a70d7ca63d8b8cf8b0f4b888bd536388f8e9"
 dependencies = [
- "ethereum",
- "fp-account",
  "frame-benchmarking",
  "frame-support",
  "frame-system",
- "ml-dsa",
- "pallet-balances",
+ "parity-scale-codec",
+ "pq-signatures",
+ "scale-info",
+ "sp-core",
+ "sp-io",
+ "sp-runtime",
+]
+
+[[package]]
+name = "pallet-pq-transaction"
+version = "0.1.0"
+source = "git+https://github.com/bifrost-platform/gleipnir?tag=v0.1.0#42f0a70d7ca63d8b8cf8b0f4b888bd536388f8e9"
+dependencies = [
+ "ethereum",
+ "frame-support",
+ "frame-system",
  "pallet-ethereum",
  "pallet-evm",
- "pallet-timestamp",
+ "pallet-pq-account",
  "parity-scale-codec",
- "rlp",
+ "pq-signatures",
  "scale-info",
- "slh-dsa",
  "sp-api",
  "sp-core",
  "sp-io",
@@ -10390,6 +10407,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "pq-account-client"
+version = "0.1.0"
+source = "git+https://github.com/bifrost-platform/gleipnir?tag=v0.1.0#42f0a70d7ca63d8b8cf8b0f4b888bd536388f8e9"
+dependencies = [
+ "fc-rpc",
+ "pallet-pq-transaction",
+ "pq-signatures",
+ "sp-api",
+ "sp-core",
+ "sp-runtime",
+]
+
+[[package]]
+name = "pq-signatures"
+version = "0.1.0"
+source = "git+https://github.com/bifrost-platform/gleipnir?tag=v0.1.0#42f0a70d7ca63d8b8cf8b0f4b888bd536388f8e9"
+dependencies = [
+ "ethereum",
+ "ml-dsa",
+ "parity-scale-codec",
+ "rlp",
+ "scale-info",
+ "slh-dsa",
+ "sp-core",
+ "sp-crypto-hashing 0.1.0 (git+https://github.com/bifrost-platform/polkadot-sdk?branch=bifrost-polkadot-stable2611)",
+]
+
+[[package]]
 name = "precompile-balance"
 version = "1.0.0"
 dependencies = [
@@ -10549,12 +10594,46 @@ dependencies = [
 
 [[package]]
 name = "precompile-pq-account"
-version = "1.0.0"
+version = "0.1.0"
+source = "git+https://github.com/bifrost-platform/gleipnir?tag=v0.1.0#42f0a70d7ca63d8b8cf8b0f4b888bd536388f8e9"
+dependencies = [
+ "fp-evm",
+ "frame-support",
+ "pallet-evm",
+ "pallet-evm-precompile-simple",
+ "pallet-pq-account",
+ "pq-signatures",
+ "precompile-utils",
+ "sp-core",
+ "sp-runtime",
+ "sp-std",
+]
+
+[[package]]
+name = "precompile-pq-transaction"
+version = "0.1.0"
+source = "git+https://github.com/bifrost-platform/gleipnir?tag=v0.1.0#42f0a70d7ca63d8b8cf8b0f4b888bd536388f8e9"
+dependencies = [
+ "fp-evm",
+ "pallet-pq-transaction",
+ "parity-scale-codec",
+ "pq-signatures",
+ "precompile-utils",
+ "sp-core",
+ "sp-std",
+]
+
+[[package]]
+name = "precompile-pq-verifier"
+version = "0.1.0"
+source = "git+https://github.com/bifrost-platform/gleipnir?tag=v0.1.0#42f0a70d7ca63d8b8cf8b0f4b888bd536388f8e9"
 dependencies = [
  "fp-evm",
  "frame-support",
  "pallet-evm",
  "pallet-pq-account",
+ "parity-scale-codec",
+ "pq-signatures",
  "precompile-utils",
  "sp-core",
  "sp-runtime",
