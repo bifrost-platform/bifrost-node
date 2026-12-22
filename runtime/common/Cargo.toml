@@ -9,6 +9,7 @@ license = { workspace = true }
 repository = { workspace = true }
 
 [dependencies]
+log = { workspace = true }
 parity-scale-codec = { workspace = true }
 scale-info = { workspace = true }
 ethereum = { workspace = true }
@@ -20,6 +21,7 @@ sp-core = { workspace = true }
 sp-runtime = { workspace = true }
 sp-std = { workspace = true }
 pallet-bfc-utility = { workspace = true }
+pallet-collective = { workspace = true }
 
 # Frontier
 pallet-evm = { workspace = true }
@@ -42,6 +44,7 @@ precompile-tranche-tx-registry-v3 = { workspace = true }
 [features]
 default = ["std"]
 std = [
+	"log/std",
 	"scale-info/std",
 	"ethereum/std",
 	"parity-scale-codec/std",
@@ -51,6 +54,7 @@ std = [
 	"sp-runtime/std",
 	"sp-std/std",
 	"pallet-bfc-utility/std",
+	"pallet-collective/std",
 	"pallet-evm/std",
 	"pallet-bifrost-evm-tx-payment/std",
 	"precompile-bifrost-evm-tx-payment/std",
@@ -64,7 +68,7 @@ std = [
 	"precompile-tranche-custom-flows/std",
 	"precompile-tranche-tx-registry-v3/std",
 ]
-try-runtime = ["frame-support/try-runtime"]
+try-runtime = ["frame-support/try-runtime", "pallet-collective/try-runtime"]
 runtime-benchmarks = [
 	"frame-support/runtime-benchmarks",
 	"frame-system/runtime-benchmarks",

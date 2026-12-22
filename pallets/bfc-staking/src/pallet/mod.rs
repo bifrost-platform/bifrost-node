@@ -3,8 +3,8 @@ mod impls;
 use crate::{
 	migrations, BalanceOf, BlockNumberFor, Bond, CandidateMetadata, DelayedCommissionSet,
 	DelayedControllerSet, DelayedPayout, InflationInfo, NominationRequest, Nominations, Nominator,
-	NominatorAdded, Range, RewardDestination, RewardPoint, RoundIndex, RoundInfo, TierType,
-	TotalSnapshot, ValidatorSnapshot, WeightInfo,
+	NominatorAdded, NominatorPayoutCursor, Range, RewardDestination, RewardPoint, RoundIndex,
+	RoundInfo, TierType, TotalSnapshot, ValidatorSnapshot, WeightInfo,
 };
 
 use bp_staking::{
@@ -90,6 +90,9 @@ pub mod pallet {
 		/// Maximum top nominations counted per candidate
 		#[pallet::constant]
 		type MaxTopNominationsPerCandidate: Get<u32>;
+		/// Most nominators paid in one block. A validator with more is paid over several blocks.
+		#[pallet::constant]
+		type MaxNominatorPayoutsPerBlock: Get<u32>;
 		/// Maximum bottom nominations (not counted) per candidate
 		#[pallet::constant]
 		type MaxBottomNominationsPerCandidate: Get<u32>;
@@ -663,6 +666,11 @@ pub mod pallet {
 	>;
 
 	#[pallet::storage]
+	/// The validator whose nominators are being paid, when they did not fit in one block
+	pub type NominatorPayoutInProgress<T: Config> =
+		StorageValue<_, NominatorPayoutCursor<T::AccountId, BalanceOf<T>>, OptionQuery>;
+
+	#[pallet::storage]
 	/// The amount of awarded tokens to validators and nominators since genesis
 	pub type AwardedTokens<T: Config> = StorageValue<_, BalanceOf<T>, ValueQuery>;
 
@@ -678,8 +686,8 @@ pub mod pallet {
 				// Refresh the current state of the total stake snapshot
 				Self::refresh_total_snapshot(round.current_round_index);
 
-				// Handle the delayed payouts for the previous round
-				weight += Self::handle_delayed_payouts(round.current_round_index);
+				// Pay the delayed rewards of the oldest round still being paid
+				weight += Self::handle_delayed_payouts();
 			});
 
 			weight

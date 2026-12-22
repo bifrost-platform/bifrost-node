@@ -3,6 +3,8 @@
 
 pub mod migrations;
 mod pallet;
+#[cfg(test)]
+mod tests;
 pub mod weights;
 
 pub use pallet::pallet::*;
@@ -14,7 +16,7 @@ use scale_info::TypeInfo;
 use frame_support::{pallet_prelude::MaxEncodedLen, traits::Currency};
 
 use bp_staking::{Offence, RoundIndex};
-use sp_runtime::{traits::Zero, Perbill, RuntimeDebug};
+use sp_runtime::{traits::Zero, Perbill};
 use sp_staking::SessionIndex;
 use sp_std::prelude::*;
 
@@ -44,7 +46,7 @@ macro_rules! log {
 /// Used for release versioning upto v2_0_0.
 ///
 /// Obsolete from v3. Keeping around to make encoding/decoding of old migration code easier.
-#[derive(Encode, Decode, Clone, Copy, PartialEq, Eq, RuntimeDebug, TypeInfo, MaxEncodedLen)]
+#[derive(Encode, Decode, Clone, Copy, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen)]
 /// A value that represents the current storage version of this pallet.
 ///
 /// This value is used by the `on_runtime_upgrade` logic to determine whether we run storage
@@ -60,7 +62,7 @@ impl Default for Releases {
 	}
 }
 
-#[derive(Clone, Encode, Decode, RuntimeDebug, TypeInfo)]
+#[derive(Clone, Encode, Decode, Debug, TypeInfo)]
 /// The offence information for each validator
 pub struct ValidatorOffenceInfo<Balance> {
 	/// The latest offence round a validator earned

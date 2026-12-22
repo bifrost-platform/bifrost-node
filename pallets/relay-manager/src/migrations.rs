@@ -131,7 +131,7 @@ pub mod v3 {
 	use super::*;
 	use frame_support::{pallet_prelude::Weight, traits::Get};
 
-	#[derive(Clone, Encode, Decode, RuntimeDebug, TypeInfo)]
+	#[derive(Clone, Encode, Decode, Debug, TypeInfo)]
 	pub struct OldRelayerState<AccountId> {
 		pub controller: AccountId,
 		pub status: RelayerStatus,

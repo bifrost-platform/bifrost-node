@@ -46,7 +46,7 @@ pub use bp_tranche::{
 use parity_scale_codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
 use scale_info::TypeInfo;
 use sp_core::{ConstU32, H256};
-use sp_runtime::{BoundedVec, RuntimeDebug};
+use sp_runtime::BoundedVec;
 
 // ---------------------------------------------------------------------------
 // Primitive type aliases
@@ -167,7 +167,7 @@ pub const MAX_ATTEMPTS: u32 = 10;
 	DecodeWithMemTracking,
 	PartialEq,
 	Eq,
-	RuntimeDebug,
+	Debug,
 	TypeInfo,
 	MaxEncodedLen,
 )]
@@ -185,15 +185,7 @@ pub enum Lane {
 /// satisfied. The pallet reads `optional` (for `required_count`); it does not
 /// interpret what the step means.
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct SlotDef {
 	pub id: SlotId,
@@ -209,15 +201,7 @@ pub struct SlotDef {
 /// - `required_count`: derived — `slots` that are `!optional` and not in
 ///   `skip_slots`. Filled by `set_flow_descriptor`, never a governance input.
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct TrackChain {
 	pub chain_id: ChainId,
@@ -231,15 +215,7 @@ pub struct TrackChain {
 /// track is always exactly one lane, so it carries no chain list — just the one
 /// chain its steps occur on.
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct MainTrack {
 	/// The chain `slots` occur on (self-describing; the pallet stores but does
@@ -255,15 +231,7 @@ pub struct MainTrack {
 /// sequence shared by all its chains, plus the list of allowed chains. Sub
 /// tracks are siblings of the main track, not nested.
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct SubTrack {
 	pub slots: BoundedVec<SlotDef, ConstU32<MAX_SLOTS>>,
@@ -278,15 +246,7 @@ pub struct SubTrack {
 /// check is O(1). Editing fields that change those counts while instances are
 /// open can strand or prematurely close them — see §7.
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct FlowDescriptor {
 	pub version: u16,
@@ -314,15 +274,7 @@ pub struct FlowDescriptor {
 /// event, gas, message ids etc. go in `metadata`, which the pallet never
 /// inspects.
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct Attempt<BlockNumber> {
 	pub tx: TxRecord<BlockNumber>,
@@ -345,7 +297,7 @@ pub struct Attempt<BlockNumber> {
 	Default,
 	PartialEq,
 	Eq,
-	RuntimeDebug,
+	Debug,
 	TypeInfo,
 	MaxEncodedLen,
 )]
@@ -359,15 +311,7 @@ pub struct SlotRecord<BlockNumber> {
 /// Created by the first `record_flow_tx` for the key — necessarily its first
 /// main slot; `closed` flips when the last required lane completes.
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct FlowInstance<BlockNumber> {
 	pub opened_at: BlockNumber,

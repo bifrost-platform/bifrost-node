@@ -806,7 +806,8 @@ describeDevNode('blocked account signer pool rejection', (context) => {
       gasLimit: 21_000n,
       maxFeePerGas: 1_000_000_000_000n,
       maxPriorityFeePerGas: 0n,
-      value: 0n,
+      // Differs from the rejected tx: the pool bans that hash until its next maintenance.
+      value: 1n,
     });
 
     let txResult: any;
@@ -816,7 +817,7 @@ describeDevNode('blocked account signer pool rejection', (context) => {
       txResult = err;
     }
     const isAccepted = typeof txResult === 'string' && /^0x[0-9a-f]{64}$/i.test(txResult);
-    expect(isAccepted, 'tx from unblocked account should be accepted by the pool').to.be.true;
+    expect(isAccepted, `tx from unblocked account should be accepted by the pool: ${txResult?.message ?? txResult}`).to.be.true;
 
     // Mine the block and verify on-chain execution also succeeded.
     await context.createBlock();

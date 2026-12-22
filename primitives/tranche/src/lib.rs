@@ -25,7 +25,7 @@
 use parity_scale_codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
 use scale_info::TypeInfo;
 use sp_core::{ConstU32, H160, H256};
-use sp_runtime::{BoundedVec, RuntimeDebug};
+use sp_runtime::BoundedVec;
 
 pub mod history;
 
@@ -79,7 +79,7 @@ pub fn as_evm(address: &ChainAddress) -> Option<H160> {
 	DecodeWithMemTracking,
 	PartialEq,
 	Eq,
-	RuntimeDebug,
+	Debug,
 	TypeInfo,
 	MaxEncodedLen,
 )]
@@ -128,15 +128,7 @@ pub fn is_valid_tx_hash(tx_hash: &TxHash) -> bool {
 /// "unset" sentinel only at its Solidity precompile boundary; on the Rust side
 /// "not yet recorded" is `Option<TxRecord<_>>` at every storage/query site.
 #[derive(
-	Clone,
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	PartialEq,
-	Eq,
-	RuntimeDebug,
-	TypeInfo,
-	MaxEncodedLen,
+	Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 )]
 pub struct TxRecord<BlockNumber> {
 	/// Chain the tx occurred on.
@@ -155,15 +147,7 @@ pub mod legacy {
 
 	/// The original `TxRecord` (EVM-only, 32-byte hash).
 	#[derive(
-		Clone,
-		Encode,
-		Decode,
-		DecodeWithMemTracking,
-		PartialEq,
-		Eq,
-		RuntimeDebug,
-		TypeInfo,
-		MaxEncodedLen,
+		Clone, Encode, Decode, DecodeWithMemTracking, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen,
 	)]
 	pub struct EvmTxRecord<BlockNumber> {
 		/// EVM chain ID the tx occurred on.

@@ -46,8 +46,22 @@ pub struct GrandpaDeps<B> {
 	pub finality_provider: Arc<FinalityProofProvider<B, Block>>,
 }
 
+/// Logs journal limits bounded only by the byte budget: one block may use all of it, so a block
+/// full of logs is served instead of closing every logs subscription and filter (upstream caps a
+/// block at 10k logs / 4 MiB). The budget counts every log's size, so log counts are unbounded.
+pub fn logs_journal_config(max_total_bytes: usize) -> fc_rpc::LogsJournalConfig {
+	fc_rpc::LogsJournalConfig {
+		max_entries: 128,
+		max_total_logs: usize::MAX,
+		max_total_bytes,
+		max_blocks_per_entry: 128,
+		max_logs_per_entry: usize::MAX,
+		max_bytes_per_entry: max_total_bytes,
+	}
+}
+
 /// Full client dependencies.
-pub struct FullDevDeps<C, P, BE, SC, CIDP> {
+pub struct FullDevDeps<C, P: ?Sized, BE, SC, CIDP> {
 	/// Client version.
 	pub client_version: String,
 	/// The client instance to use.
@@ -96,6 +110,8 @@ pub struct FullDevDeps<C, P, BE, SC, CIDP> {
 	/// Maximum number of existing storage slots an eth_call `state` override may clear in one
 	/// request, summed over all overridden accounts. Larger requests are rejected. (default 10000)
 	pub state_override_max_storage_keys: u32,
+	/// Byte budget of the logs journal behind `eth_subscribe("logs")` and `eth_getFilterChanges`.
+	pub logs_journal_max_total_bytes: usize,
 	/// Mandated parent hashes for a given block hash.
 	pub forced_parent_hashes: Option<BTreeMap<H256, H256>>,
 	/// Chain syncing service
@@ -105,7 +121,7 @@ pub struct FullDevDeps<C, P, BE, SC, CIDP> {
 }
 
 /// Mainnet/Testnet client dependencies.
-pub struct FullDeps<C, P, BE, SC, CIDP> {
+pub struct FullDeps<C, P: ?Sized, BE, SC, CIDP> {
 	/// Client version.
 	pub client_version: String,
 	/// The client instance to use.
@@ -152,6 +168,8 @@ pub struct FullDeps<C, P, BE, SC, CIDP> {
 	/// Maximum number of existing storage slots an eth_call `state` override may clear in one
 	/// request, summed over all overridden accounts. Larger requests are rejected. (default 10000)
 	pub state_override_max_storage_keys: u32,
+	/// Byte budget of the logs journal behind `eth_subscribe("logs")` and `eth_getFilterChanges`.
+	pub logs_journal_max_total_bytes: usize,
 	/// Mandated parent hashes for a given block hash.
 	pub forced_parent_hashes: Option<BTreeMap<H256, H256>>,
 	/// Chain syncing service

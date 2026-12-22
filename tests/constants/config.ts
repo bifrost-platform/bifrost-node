@@ -6,7 +6,8 @@ export const BINARY_PATH = process.env.BINARY_PATH || `../target/release/bifrost
 
 // Is undefined by default as the path is dependent of the runtime.
 export const OVERRIDE_RUNTIME_PATH = process.env['OVERRIDE_RUNTIME_PATH'] || undefined;
-export const SPAWNING_TIME = 20000;
+// A dev node takes ~12s to build genesis and open RPC; a multi-node describe starts two in a row.
+export const SPAWNING_TIME = 80000;
 
 export const BASIC_MAXIMUM_OFFENCE_COUNT = 3;
 export const FULL_MAXIMUM_OFFENCE_COUNT = 5;

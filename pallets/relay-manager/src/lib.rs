@@ -13,7 +13,7 @@ use frame_support::traits::{ValidatorSet, ValidatorSetWithIdentification};
 use parity_scale_codec::{Decode, Encode};
 use scale_info::TypeInfo;
 
-use sp_runtime::{Perbill, RuntimeDebug};
+use sp_runtime::Perbill;
 use sp_staking::{
 	offence::{Kind, Offence},
 	SessionIndex,
@@ -56,7 +56,7 @@ macro_rules! log {
 /// Used for release versioning upto v3_0_0.
 ///
 /// Obsolete from v4. Keeping around to make encoding/decoding of old migration code easier.
-#[derive(Encode, Decode, Clone, Copy, PartialEq, Eq, RuntimeDebug, TypeInfo, MaxEncodedLen)]
+#[derive(Encode, Decode, Clone, Copy, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen)]
 /// A value placed in storage that represents the current version of the Relay Manager storage. This
 /// value is used by the `on_runtime_upgrade` logic to determine whether we run storage migration
 /// logic.
@@ -72,7 +72,7 @@ impl Default for Releases {
 	}
 }
 
-#[derive(Encode, Decode, Clone, Copy, PartialEq, Eq, RuntimeDebug, TypeInfo, MaxEncodedLen)]
+#[derive(Encode, Decode, Clone, Copy, PartialEq, Eq, Debug, TypeInfo, MaxEncodedLen)]
 /// An enum that represents the current state of a relayer
 pub enum RelayerStatus {
 	/// It is well behaved and sent a heartbeat for the current session
@@ -83,7 +83,7 @@ pub enum RelayerStatus {
 	KickedOut,
 }
 
-#[derive(Clone, Encode, Decode, RuntimeDebug, TypeInfo, MaxEncodedLen)]
+#[derive(Clone, Encode, Decode, Debug, TypeInfo, MaxEncodedLen)]
 /// The bonded controller and its owned relayer address
 pub struct Relayer<AccountId> {
 	/// This relayer's address
@@ -92,7 +92,7 @@ pub struct Relayer<AccountId> {
 	pub controller: AccountId,
 }
 
-#[derive(Clone, Encode, Decode, RuntimeDebug, TypeInfo, MaxEncodedLen)]
+#[derive(Clone, Encode, Decode, Debug, TypeInfo, MaxEncodedLen)]
 /// The current state of a specific relayer
 pub struct RelayerMetadata<AccountId, Hash> {
 	/// This relayer's bonded controller address
@@ -144,7 +144,7 @@ impl<AccountId: PartialEq + Clone, Hash> RelayerMetadata<AccountId, Hash> {
 	}
 }
 
-#[derive(RuntimeDebug, TypeInfo)]
+#[derive(Debug, TypeInfo)]
 #[cfg_attr(feature = "std", derive(Clone, PartialEq, Eq))]
 /// An offence that is filed if a validator didn't send a heartbeat message.
 pub struct UnresponsivenessOffence<Offender, T> {
@@ -165,7 +165,7 @@ impl<Offender: Clone, T: pallet::pallet::Config> Offence<Offender>
 	for UnresponsivenessOffence<Offender, T>
 {
 	const ID: Kind = *b"relay-mgr:offlin";
-	type TimeSlot = SessionIndex;
+	type Slot = SessionIndex;
 
 	fn offenders(&self) -> Vec<Offender> {
 		self.offenders.clone()
@@ -179,7 +179,7 @@ impl<Offender: Clone, T: pallet::pallet::Config> Offence<Offender>
 		self.validator_set_count
 	}
 
-	fn time_slot(&self) -> Self::TimeSlot {
+	fn slot(&self) -> Self::Slot {
 		self.session_index
 	}
 
@@ -188,7 +188,7 @@ impl<Offender: Clone, T: pallet::pallet::Config> Offence<Offender>
 	}
 }
 
-#[derive(Default, Encode, Decode, RuntimeDebug, TypeInfo, MaxEncodedLen)]
+#[derive(Default, Encode, Decode, Debug, TypeInfo, MaxEncodedLen)]
 /// Information of the single-round delayed relayer address update request
 pub struct DelayedRelayerSet<AccountId> {
 	/// The current relayer address.

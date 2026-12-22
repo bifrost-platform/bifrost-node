@@ -73,6 +73,7 @@ where
 			Arc::clone(&permit_pool),
 			Arc::clone(&params.overrides),
 			rpc_config.tracing_raw_max_memory_usage,
+			rpc_config.execute_gas_limit_multiplier,
 		);
 		(Some(debug_task), Some(debug_requester))
 	} else {

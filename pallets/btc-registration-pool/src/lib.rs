@@ -41,7 +41,7 @@ impl<AccountId, A: InitializeMembers<AccountId>, B: InitializeMembers<AccountId>
 
 use parity_scale_codec::{Decode, DecodeWithMemTracking, Encode};
 use scale_info::TypeInfo;
-use sp_core::RuntimeDebug;
+
 use sp_std::vec::Vec;
 
 use bp_btc_relay::{BoundedBitcoinAddress, MultiSigAccount, Public};
@@ -87,7 +87,7 @@ impl<AccountId: PartialEq + Clone + Ord + sp_std::fmt::Debug> BitcoinRelayTarget
 	}
 }
 
-#[derive(Encode, Decode, DecodeWithMemTracking, Clone, PartialEq, Eq, RuntimeDebug, TypeInfo)]
+#[derive(Encode, Decode, DecodeWithMemTracking, Clone, PartialEq, Eq, Debug, TypeInfo)]
 /// The payload used for public key submission.
 pub struct VaultKeySubmission<AccountId> {
 	/// The authority Ethereum address. (Relay executive)
@@ -100,7 +100,7 @@ pub struct VaultKeySubmission<AccountId> {
 	pub pool_round: PoolRound,
 }
 
-#[derive(Encode, Decode, DecodeWithMemTracking, Clone, PartialEq, Eq, RuntimeDebug, TypeInfo)]
+#[derive(Encode, Decode, DecodeWithMemTracking, Clone, PartialEq, Eq, Debug, TypeInfo)]
 /// The payload used for public key submission.
 pub struct VaultKeyPreSubmission<AccountId> {
 	/// The authority Ethereum address. (Relay executive)
@@ -111,7 +111,7 @@ pub struct VaultKeyPreSubmission<AccountId> {
 	pub pool_round: PoolRound,
 }
 
-#[derive(Encode, Decode, DecodeWithMemTracking, Clone, PartialEq, Eq, RuntimeDebug, TypeInfo)]
+#[derive(Encode, Decode, DecodeWithMemTracking, Clone, PartialEq, Eq, Debug, TypeInfo)]
 /// The payload used for set refund approval.
 pub struct SetRefundsApproval<AccountId, BlockNumber> {
 	/// The authority Ethereum address. (`SocketQueue::Authority`)
@@ -124,7 +124,7 @@ pub struct SetRefundsApproval<AccountId, BlockNumber> {
 	pub deadline: BlockNumber,
 }
 
-#[derive(Encode, Decode, Clone, PartialEq, Eq, RuntimeDebug, TypeInfo)]
+#[derive(Encode, Decode, Clone, PartialEq, Eq, Debug, TypeInfo)]
 /// The payload used for set refund state.
 pub struct SetRefundState {
 	/// The old refund address.

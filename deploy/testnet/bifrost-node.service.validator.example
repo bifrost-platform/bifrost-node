@@ -18,6 +18,7 @@ ExecStart=/var/lib/bifrost-data/bifrost-node \
     --state-pruning archive \
     --trie-cache-size 0 \
     --runtime-cache-size 64 \
+    --light-request-call-workers 1 \
     --name "YOUR_NODE_NAME"
 
 [Install]

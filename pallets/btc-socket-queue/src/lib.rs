@@ -21,7 +21,7 @@ use scale_info::TypeInfo;
 use bp_btc_relay::{BoundedBitcoinAddress, UnboundedBytes, MULTI_SIG_MAX_ACCOUNTS};
 use bp_cccp::RequestID;
 use bp_staking::MAX_AUTHORITIES;
-use sp_core::{ConstU32, RuntimeDebug, H160, H256, U256};
+use sp_core::{ConstU32, H160, H256, U256};
 use sp_runtime::BoundedBTreeMap;
 use sp_std::{vec, vec::Vec};
 
@@ -44,7 +44,7 @@ macro_rules! log {
 	};
 }
 
-#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, RuntimeDebug)]
+#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, Debug)]
 /// The submitted PSBT information for a rollback request.
 pub struct RollbackRequest<AccountId> {
 	/// The origin unsigned PSBT (in bytes).
@@ -99,7 +99,7 @@ impl<AccountId: PartialEq + Clone + Ord + sp_std::fmt::Debug> RollbackRequest<Ac
 	}
 }
 
-#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, RuntimeDebug)]
+#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, Debug)]
 /// The type of the PSBT request.
 pub enum RequestType {
 	/// PSBT for normal requests.
@@ -110,7 +110,7 @@ pub enum RequestType {
 	Migration,
 }
 
-#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, RuntimeDebug)]
+#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, Debug)]
 /// The submitted PSBT information for outbound request(s).
 pub struct PsbtRequest<AccountId> {
 	/// The submitted origin unsigned PSBT (in bytes).
@@ -180,7 +180,7 @@ impl<AccountId: PartialEq + Clone + Ord + sp_std::fmt::Debug> PsbtRequest<Accoun
 	}
 }
 
-#[derive(Decode, DecodeWithMemTracking, Encode, TypeInfo, Clone, PartialEq, Eq, RuntimeDebug)]
+#[derive(Decode, DecodeWithMemTracking, Encode, TypeInfo, Clone, PartialEq, Eq, Debug)]
 /// The message payload for unsigned PSBT submission.
 pub struct UnsignedPsbtMessage<AccountId> {
 	/// The authority's account address.
@@ -193,7 +193,7 @@ pub struct UnsignedPsbtMessage<AccountId> {
 	pub psbt: UnboundedBytes,
 }
 
-#[derive(Decode, DecodeWithMemTracking, Encode, TypeInfo, Clone, PartialEq, Eq, RuntimeDebug)]
+#[derive(Decode, DecodeWithMemTracking, Encode, TypeInfo, Clone, PartialEq, Eq, Debug)]
 /// The message payload for signed PSBT submission.
 pub struct SignedPsbtMessage<AccountId> {
 	/// The authority's account address.
@@ -204,7 +204,7 @@ pub struct SignedPsbtMessage<AccountId> {
 	pub signed_psbt: UnboundedBytes,
 }
 
-#[derive(Decode, DecodeWithMemTracking, Encode, TypeInfo, Clone, PartialEq, Eq, RuntimeDebug)]
+#[derive(Decode, DecodeWithMemTracking, Encode, TypeInfo, Clone, PartialEq, Eq, Debug)]
 /// The message payload for PSBT finalization.
 pub struct ExecutedPsbtMessage<AccountId> {
 	/// The authority's account address.
@@ -213,7 +213,7 @@ pub struct ExecutedPsbtMessage<AccountId> {
 	pub txid: H256,
 }
 
-#[derive(Decode, DecodeWithMemTracking, Encode, TypeInfo, Clone, PartialEq, Eq, RuntimeDebug)]
+#[derive(Decode, DecodeWithMemTracking, Encode, TypeInfo, Clone, PartialEq, Eq, Debug)]
 /// The message payload for rollback PSBT submission.
 pub struct RollbackPsbtMessage<AccountId> {
 	/// The registered user's Bifrost address.
@@ -228,7 +228,7 @@ pub struct RollbackPsbtMessage<AccountId> {
 	pub unsigned_psbt: UnboundedBytes,
 }
 
-#[derive(Decode, DecodeWithMemTracking, Encode, TypeInfo, Clone, PartialEq, Eq, RuntimeDebug)]
+#[derive(Decode, DecodeWithMemTracking, Encode, TypeInfo, Clone, PartialEq, Eq, Debug)]
 /// The message payload for rollback poll submission.
 pub struct RollbackPollMessage<AccountId> {
 	/// The authority's account address.
@@ -239,7 +239,7 @@ pub struct RollbackPollMessage<AccountId> {
 	pub is_approved: bool,
 }
 
-#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, RuntimeDebug)]
+#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, Debug)]
 /// The hash key used to call `BitcoinSocket::txs()`.
 pub struct HashKeyRequest {
 	/// The Bitcoin transaction hash.
@@ -267,7 +267,7 @@ impl HashKeyRequest {
 	}
 }
 
-#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, RuntimeDebug)]
+#[derive(Decode, Encode, TypeInfo, Clone, PartialEq, Eq, Debug)]
 /// The return type of `BitcoinSocket::txs()`.
 pub struct TxInfo {
 	/// The user's Bifrost address.
