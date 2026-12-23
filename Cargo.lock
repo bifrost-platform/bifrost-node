@@ -1248,7 +1248,6 @@ dependencies = [
  "pallet-tx-pause",
  "pallet-utility",
  "parity-scale-codec",
- "pq-signatures",
  "precompile-balance",
  "precompile-bfc-offences",
  "precompile-bfc-staking",
@@ -4228,7 +4227,7 @@ dependencies = [
 [[package]]
 name = "evm-tracer"
 version = "0.1.0"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "ethereum-types",
  "evm-gasometer",
@@ -4320,7 +4319,7 @@ dependencies = [
 [[package]]
 name = "fc-api"
 version = "1.0.0-dev"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "async-trait",
  "fp-storage",
@@ -4332,7 +4331,7 @@ dependencies = [
 [[package]]
 name = "fc-consensus"
 version = "2.0.0-dev"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "async-trait",
  "fp-consensus",
@@ -4348,7 +4347,7 @@ dependencies = [
 [[package]]
 name = "fc-db"
 version = "2.0.0-dev"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "async-trait",
  "ethereum",
@@ -4378,7 +4377,7 @@ dependencies = [
 [[package]]
 name = "fc-evm-tracing"
 version = "0.1.0"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "ethereum-types",
  "fp-rpc-debug",
@@ -4395,7 +4394,7 @@ dependencies = [
 [[package]]
 name = "fc-mapping-sync"
 version = "2.0.0-dev"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "ethereum-types",
  "fc-db",
@@ -4419,7 +4418,7 @@ dependencies = [
 [[package]]
 name = "fc-rpc"
 version = "2.0.0-dev"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "ethereum",
  "ethereum-types",
@@ -4476,7 +4475,7 @@ dependencies = [
 [[package]]
 name = "fc-rpc-core"
 version = "1.1.0-dev"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "ethereum",
  "ethereum-types",
@@ -4492,7 +4491,7 @@ dependencies = [
 [[package]]
 name = "fc-rpc-core-debug"
 version = "0.1.0"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "ethereum",
  "ethereum-types",
@@ -4506,7 +4505,7 @@ dependencies = [
 [[package]]
 name = "fc-rpc-core-trace"
 version = "0.6.0"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "ethereum-types",
  "fc-evm-tracing",
@@ -4520,7 +4519,7 @@ dependencies = [
 [[package]]
 name = "fc-rpc-core-types"
 version = "0.1.0"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "ethereum-types",
  "serde",
@@ -4530,7 +4529,7 @@ dependencies = [
 [[package]]
 name = "fc-rpc-debug"
 version = "0.1.0"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "ethereum",
  "ethereum-types",
@@ -4561,7 +4560,7 @@ dependencies = [
 [[package]]
 name = "fc-rpc-trace"
 version = "0.6.0"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "ethereum",
  "ethereum-types",
@@ -4598,7 +4597,7 @@ dependencies = [
 [[package]]
 name = "fc-storage"
 version = "1.0.0-dev"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "ethereum",
  "ethereum-types",
@@ -4792,7 +4791,7 @@ dependencies = [
 [[package]]
 name = "fp-account"
 version = "1.0.0-dev"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "hex",
  "impl-serde",
@@ -4810,7 +4809,7 @@ dependencies = [
 [[package]]
 name = "fp-consensus"
 version = "2.0.0-dev"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "ethereum",
  "parity-scale-codec",
@@ -4832,7 +4831,7 @@ dependencies = [
 [[package]]
 name = "fp-ethereum"
 version = "1.0.0-dev"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "ethereum",
  "ethereum-types",
@@ -4844,7 +4843,7 @@ dependencies = [
 [[package]]
 name = "fp-evm"
 version = "3.0.0-dev"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "environmental",
  "evm-legacy",
@@ -4860,7 +4859,7 @@ dependencies = [
 [[package]]
 name = "fp-ext"
 version = "0.1.0"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "ethereum-types",
  "fp-rpc-evm-tracing-events",
@@ -4873,7 +4872,7 @@ dependencies = [
 [[package]]
 name = "fp-rpc"
 version = "3.0.0-dev"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "ethereum",
  "ethereum-types",
@@ -4889,7 +4888,7 @@ dependencies = [
 [[package]]
 name = "fp-rpc-debug"
 version = "0.1.0"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "ethereum",
  "ethereum-types",
@@ -4902,7 +4901,7 @@ dependencies = [
 [[package]]
 name = "fp-rpc-evm-tracing-events"
 version = "0.1.0"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "environmental",
  "ethereum",
@@ -4917,7 +4916,7 @@ dependencies = [
 [[package]]
 name = "fp-rpc-txpool"
 version = "0.6.0"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "ethereum",
  "parity-scale-codec",
@@ -4931,7 +4930,7 @@ dependencies = [
 [[package]]
 name = "fp-self-contained"
 version = "1.0.0-dev"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "frame-support",
  "parity-scale-codec",
@@ -4943,7 +4942,7 @@ dependencies = [
 [[package]]
 name = "fp-storage"
 version = "2.0.0"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "parity-scale-codec",
  "serde",
@@ -8714,7 +8713,7 @@ dependencies = [
 [[package]]
 name = "pallet-base-fee"
 version = "1.0.0"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "fp-evm",
  "frame-support",
@@ -8945,7 +8944,7 @@ dependencies = [
 [[package]]
 name = "pallet-ethereum"
 version = "4.0.0-dev"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "ethereum",
  "ethereum-types",
@@ -8968,7 +8967,7 @@ dependencies = [
 [[package]]
 name = "pallet-evm"
 version = "6.0.0-dev"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "cumulus-primitives-storage-weight-reclaim",
  "environmental",
@@ -8994,7 +8993,7 @@ dependencies = [
 [[package]]
 name = "pallet-evm-precompile-blake2"
 version = "2.0.0-dev"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "fp-evm",
 ]
@@ -9002,7 +9001,7 @@ dependencies = [
 [[package]]
 name = "pallet-evm-precompile-bn128"
 version = "2.0.0-dev"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "fp-evm",
  "sp-core",
@@ -9012,7 +9011,7 @@ dependencies = [
 [[package]]
 name = "pallet-evm-precompile-modexp"
 version = "2.0.0-dev"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "fp-evm",
  "num",
@@ -9021,7 +9020,7 @@ dependencies = [
 [[package]]
 name = "pallet-evm-precompile-simple"
 version = "2.0.0-dev"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "fp-evm",
  "ripemd",
@@ -9206,8 +9205,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-pq-account"
-version = "0.1.0"
-source = "git+https://github.com/bifrost-platform/gleipnir?tag=v0.1.0#42f0a70d7ca63d8b8cf8b0f4b888bd536388f8e9"
+version = "0.2.0"
+source = "git+https://github.com/bifrost-platform/gleipnir?tag=v0.2.0#65f22dd99f99552af2dcbef2b669c236d3dc7e0e"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -9222,8 +9221,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-pq-transaction"
-version = "0.1.0"
-source = "git+https://github.com/bifrost-platform/gleipnir?tag=v0.1.0#42f0a70d7ca63d8b8cf8b0f4b888bd536388f8e9"
+version = "0.2.0"
+source = "git+https://github.com/bifrost-platform/gleipnir?tag=v0.2.0#65f22dd99f99552af2dcbef2b669c236d3dc7e0e"
 dependencies = [
  "ethereum",
  "frame-support",
@@ -10419,12 +10418,17 @@ dependencies = [
 
 [[package]]
 name = "pq-account-client"
-version = "0.1.0"
-source = "git+https://github.com/bifrost-platform/gleipnir?tag=v0.1.0#42f0a70d7ca63d8b8cf8b0f4b888bd536388f8e9"
+version = "0.2.0"
+source = "git+https://github.com/bifrost-platform/gleipnir?tag=v0.2.0#65f22dd99f99552af2dcbef2b669c236d3dc7e0e"
 dependencies = [
+ "ethereum",
  "fc-rpc",
+ "fc-rpc-core",
  "pallet-pq-transaction",
+ "parity-scale-codec",
  "pq-signatures",
+ "sc-client-api",
+ "serde_json",
  "sp-api",
  "sp-core",
  "sp-runtime",
@@ -10432,8 +10436,8 @@ dependencies = [
 
 [[package]]
 name = "pq-signatures"
-version = "0.1.0"
-source = "git+https://github.com/bifrost-platform/gleipnir?tag=v0.1.0#42f0a70d7ca63d8b8cf8b0f4b888bd536388f8e9"
+version = "0.2.0"
+source = "git+https://github.com/bifrost-platform/gleipnir?tag=v0.2.0#65f22dd99f99552af2dcbef2b669c236d3dc7e0e"
 dependencies = [
  "ethereum",
  "ml-dsa",
@@ -10605,8 +10609,8 @@ dependencies = [
 
 [[package]]
 name = "precompile-pq-account"
-version = "0.1.0"
-source = "git+https://github.com/bifrost-platform/gleipnir?tag=v0.1.0#42f0a70d7ca63d8b8cf8b0f4b888bd536388f8e9"
+version = "0.2.0"
+source = "git+https://github.com/bifrost-platform/gleipnir?tag=v0.2.0#65f22dd99f99552af2dcbef2b669c236d3dc7e0e"
 dependencies = [
  "fp-evm",
  "frame-support",
@@ -10622,8 +10626,8 @@ dependencies = [
 
 [[package]]
 name = "precompile-pq-transaction"
-version = "0.1.0"
-source = "git+https://github.com/bifrost-platform/gleipnir?tag=v0.1.0#42f0a70d7ca63d8b8cf8b0f4b888bd536388f8e9"
+version = "0.2.0"
+source = "git+https://github.com/bifrost-platform/gleipnir?tag=v0.2.0#65f22dd99f99552af2dcbef2b669c236d3dc7e0e"
 dependencies = [
  "fp-evm",
  "pallet-pq-transaction",
@@ -10636,8 +10640,8 @@ dependencies = [
 
 [[package]]
 name = "precompile-pq-verifier"
-version = "0.1.0"
-source = "git+https://github.com/bifrost-platform/gleipnir?tag=v0.1.0#42f0a70d7ca63d8b8cf8b0f4b888bd536388f8e9"
+version = "0.2.0"
+source = "git+https://github.com/bifrost-platform/gleipnir?tag=v0.2.0#65f22dd99f99552af2dcbef2b669c236d3dc7e0e"
 dependencies = [
  "fp-evm",
  "frame-support",
@@ -10810,7 +10814,7 @@ dependencies = [
 [[package]]
 name = "precompile-utils"
 version = "0.1.0"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "derive_more 1.0.0",
  "environmental",
@@ -10840,7 +10844,7 @@ dependencies = [
 [[package]]
 name = "precompile-utils-macro"
 version = "0.1.0"
-source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#9dab94e5c84cf450f84ade2738e389ab68aa5f25"
+source = "git+https://github.com/bifrost-platform/bifrost-frontier?branch=bifrost-polkadot-stable2611#21b7e6fb7c628f9e2d51978ce3b8fd029c4d6be6"
 dependencies = [
  "case",
  "num_enum",
