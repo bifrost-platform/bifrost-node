@@ -148,16 +148,60 @@ function envelopeFields(tx: EthTx, signer: PqSigner): ethers.RlpStructuredDatais
  * Signs `tx` as a wallet does and returns the raw envelope for eth_sendRawTransaction:
  * `0x50 ‖ RLP([...fields, pqSignature])`. The PQ key signs
  * `"pq-account/eth-tx/v1" ‖ keccak256(0x50 ‖ RLP(fields))`. A new PQ account's
- * transactions append `publicKey` after the signature, and sign it as the last field.
+ * transactions append `publicKey` after the signature, and sign it as the last field;
+ * EIP-7702 authorizations come after it, with an empty `publicKey` if there is none.
  */
-function pqEthTransaction(tx: EthTx, signer: PqSigner, publicKey?: Uint8Array): string {
+function pqEthTransaction(
+  tx: EthTx,
+  signer: PqSigner,
+  publicKey?: Uint8Array,
+  authorizations: ethers.RlpStructuredDataish[] = [],
+): string {
   const fields = envelopeFields(tx, signer);
-  const signed = publicKey ? [...fields, publicKey] : fields;
-  const digest = ethers.keccak256(ethers.concat([PQ_TX_TYPE, ethers.encodeRlp(signed)]));
+  const trailing = authorizations.length ? [publicKey ?? '0x', authorizations] : publicKey ? [publicKey] : [];
+  const digest = ethers.keccak256(ethers.concat([PQ_TX_TYPE, ethers.encodeRlp([...fields, ...trailing])]));
   const message = ethers.concat([ethers.toUtf8Bytes('pq-account/eth-tx/v1'), digest]);
   const signature = pqSign(signer, ethers.getBytes(message));
-  const items = publicKey ? [...fields, signature, publicKey] : [...fields, signature];
-  return ethers.concat([PQ_TX_TYPE, ethers.encodeRlp(items)]);
+  return ethers.concat([PQ_TX_TYPE, ethers.encodeRlp([...fields, signature, ...trailing])]);
+}
+
+/**
+ * `signer`'s EIP-7702 authorization to delegate to `address`, as an envelope item
+ * `[chainId, address, nonce, authority, scheme, signature]`. Its Routine key signs
+ * `"pq-account/eth-auth/v1" ‖ keccak256(RLP([chainId, address, nonce, authority, scheme]))`.
+ */
+function pqAuthorization(chainId: bigint, address: string, nonce: number, signer: PqSigner): ethers.RlpStructuredDataish[] {
+  const int = (n: bigint | number) => ethers.toBeArray(n);
+  const fields = [int(chainId), address, int(nonce), signer.address, int(signer.scheme)];
+  const digest = ethers.keccak256(ethers.encodeRlp(fields));
+  const message = ethers.concat([ethers.toUtf8Bytes('pq-account/eth-auth/v1'), digest]);
+  return [...fields, pqSign(signer, ethers.getBytes(message))];
+}
+
+/** The fields the RPC adds to the transaction object of the envelope `raw`. */
+function pqFields(raw: string): Record<string, any> {
+  const items = ethers.decodeRlp(ethers.dataSlice(raw, 1)) as any[];
+  return {
+    pqType: '0x50',
+    pqScheme: ethers.toQuantity(items[10]),
+    pqSignature: items[11],
+    ...(items[12] && items[12] !== '0x' ? { pqPublicKey: items[12] } : {}),
+    ...(items[13] ? {
+      pqAuthorizationList: items[13].map(([chainId, address, nonce, authority, scheme, signature]: string[]) => ({
+        chainId: ethers.toQuantity(chainId),
+        address,
+        nonce: ethers.toQuantity(nonce),
+        authority,
+        scheme: ethers.toQuantity(scheme),
+        signature,
+      })),
+    } : {}),
+  };
+}
+
+/** The `pq*` fields of an RPC object. */
+function pqOf(object: any): Record<string, any> {
+  return Object.fromEntries(Object.entries(object).filter(([key]) => key.startsWith('pq'))) as any;
 }
 
 /** The EIP-1559 transaction a PQ transaction is recorded as: v = 0, r = tag ‖ scheme ‖ from, s = 1. */
@@ -483,14 +527,16 @@ describeDevNode('pallet_pq_account - PQ-signed transactions', (context) => {
       ]);
 
       // eth_sendRawTransaction returns the record's EIP-1559 hash.
-      const hash = await sendRaw(context, pqEthTransaction(tx, signer));
+      const raw = pqEthTransaction(tx, signer);
+      const hash = await sendRaw(context, raw);
       const record = pqRecord(tx, signer);
       expect(hash).to.equal(record.hash);
 
-      // Pending: its sender, and the nonce counted.
+      // Pending: its sender, its PQ fields, and the nonce counted.
       const pending: any = await customWeb3Request(context.web3, 'eth_getTransactionByHash', [hash]);
       expect(pending.blockHash).to.equal(null);
       expect(pending.from.toLowerCase()).to.equal(dorothy.public.toLowerCase());
+      expect(pqOf(pending)).to.deep.equal(pqFields(raw));
       expect(await ethNonce(context, dorothy.public, 'pending')).to.equal(tx.nonce + 1);
       const content: any = await customWeb3Request(context.web3, 'txpool_content', []);
       const queued = Object.entries(content.pending)
@@ -509,6 +555,11 @@ describeDevNode('pallet_pq_account - PQ-signed transactions', (context) => {
       expect(mined.signature.yParity).to.equal(0);
       const block = (await context.ethers.getBlock(mined.blockNumber!))!;
       expect(block.transactions).to.include(hash);
+      // The raw objects add the PQ fields: the signature to the transaction, the type to the receipt.
+      const minedRaw: any = await customWeb3Request(context.web3, 'eth_getTransactionByHash', [hash]);
+      expect(pqOf(minedRaw)).to.deep.equal(pqFields(raw));
+      const receiptRaw: any = await customWeb3Request(context.web3, 'eth_getTransactionReceipt', [hash]);
+      expect(pqOf(receiptRaw)).to.deep.equal({ pqType: '0x50', pqScheme: '0x1' });
 
       const receipt = (await context.ethers.getTransactionReceipt(hash))!;
       expect(receipt.status).to.equal(1);
@@ -589,10 +640,9 @@ describeDevNode('pallet_pq_account - PQ-signed transactions', (context) => {
         chainId, nonce, maxPriorityFeePerGas: 0n, maxFeePerGas: gasPrice,
         gasLimit: 21_000n + extraGas + initGas, to: receiver, value: 1n, data: '0x',
       }));
+      const raws = txs.map((tx) => pqEthTransaction(tx, fresh, publicKey));
       const hashes: string[] = [];
-      for (const tx of txs) {
-        hashes.push(await sendRaw(context, pqEthTransaction(tx, fresh, publicKey)));
-      }
+      for (const raw of raws) hashes.push(await sendRaw(context, raw));
       // The key does not change the hash: it is the record's.
       expect(hashes).to.deep.equal(txs.map((tx) => pqRecord(tx, fresh).hash));
       expect(await ethNonce(context, fresh.address, 'pending')).to.equal(2);
@@ -608,6 +658,62 @@ describeDevNode('pallet_pq_account - PQ-signed transactions', (context) => {
       const spent = receipts.reduce((sum, r) => sum + r!.gasUsed * r!.gasPrice + 1n, 0n);
       expect(await ethBalance(context, fresh.address)).to.equal(before - spent);
       expect(await pqAccountOf(context, fresh.address)).to.deep.equal({ keys: [['MlDsa65', 'Routine']], ecdsaDisabled: true });
+      // Each shows the key it carried.
+      for (const [i, hash] of hashes.entries()) {
+        const tx = await customWeb3Request(context.web3, 'eth_getTransactionByHash', [hash]);
+        expect(pqOf(tx)).to.deep.equal(pqFields(raws[i]));
+      }
+    });
+
+    it('carries EIP-7702 authorizations signed by PQ keys, shown as pqAuthorizationList', async function () {
+      this.timeout(60000);
+      // Runtime code: CALLER, PUSH1 0, SSTORE, PUSH1 0, PUSH1 0, LOG0, STOP.
+      const runtime = '0x3360005560006000a000';
+      const init = initCode(runtime);
+      const createGas = await context.ethers.estimateGas({ from: dorothy.public, data: init });
+      const create = await ethTx({ to: null, data: init, gasLimit: createGas + extraGas });
+      await sendAndSeal(create);
+      const wallet = ethers.getCreateAddress({ from: dorothy.public, nonce: create.nonce });
+      const initGas = await extraGasView(context, 'initExtraGas', ML_DSA_65);
+
+      // A new PQ account, whose ECDSA is off, delegates itself in its first transaction and calls
+      // itself: its key is set first, the authorization takes the nonce after the transaction's,
+      // and the delegated code runs in the same transaction. eth_estimateGas would run without
+      // the delegation, so the gas limit is set by hand.
+      const { signer: fresh, publicKey } = await newPqAccount(context, TEST_CONTROLLERS[0], 13);
+      const own = pqEthTransaction({
+        chainId, nonce: 0, maxPriorityFeePerGas: 0n, maxFeePerGas: gasPrice,
+        gasLimit: 21_000n + 2n * extraGas + initGas + 25_000n + 50_000n, to: fresh.address, value: 0n, data: '0x',
+      }, fresh, publicKey, [pqAuthorization(chainId, wallet, 1, fresh)]);
+      const ownHash = await sendRaw(context, own);
+      await context.createBlock();
+      const ownReceipt = (await context.ethers.getTransactionReceipt(ownHash))!;
+      expect(ownReceipt.status).to.equal(1);
+      const delegation = ethers.concat(['0xef0100', wallet]).toLowerCase();
+      // Raw RPC: ethers would answer the second eth_getCode from its cache.
+      const code = () => customWeb3Request(context.web3, 'eth_getCode', [fresh.address, 'latest']);
+      expect(await code()).to.equal(delegation);
+      expect(BigInt(await context.ethers.getStorage(fresh.address, 0))).to.equal(BigInt(fresh.address));
+      expect(ownReceipt.logs.map((log) => log.address)).to.deep.equal([fresh.address]);
+      expect(await ethNonce(context, fresh.address)).to.equal(2);
+      const ownTx = await customWeb3Request(context.web3, 'eth_getTransactionByHash', [ownHash]);
+      expect(pqOf(ownTx)).to.deep.equal(pqFields(own));
+      expect(pqOf(ownTx).pqAuthorizationList[0].authority).to.equal(fresh.address.toLowerCase());
+
+      // Dorothy sends fresh's next two: a stale nonce, skipped, then one that clears the code.
+      const sponsored = pqEthTransaction(
+        await ethTx({ gasLimit: 21_000n + 3n * extraGas + 2n * 25_000n }),
+        signer,
+        undefined,
+        [pqAuthorization(chainId, wallet, 1, fresh), pqAuthorization(chainId, ethers.ZeroAddress, 2, fresh)],
+      );
+      const sponsoredHash = await sendRaw(context, sponsored);
+      await context.createBlock();
+      expect((await context.ethers.getTransactionReceipt(sponsoredHash))!.status).to.equal(1);
+      expect(await code()).to.equal('0x');
+      expect(await ethNonce(context, fresh.address)).to.equal(3);
+      const sponsoredTx = await customWeb3Request(context.web3, 'eth_getTransactionByHash', [sponsoredHash]);
+      expect(pqOf(sponsoredTx)).to.deep.equal(pqFields(sponsored));
     });
 
     it('rejects a stale, tampered, unauthorized or underpaid PQ transaction', async function () {
@@ -702,6 +808,8 @@ describeDevNode('pallet_pq_account - PQ-signed transactions', (context) => {
       let counter: string;
       let hashes: string[];
       let senders: string[];
+      // The PQ fields of each transaction: none for an ECDSA one.
+      let fields: Record<string, string>[];
       let dorothyNonce: number;
       let filters: { pending: string, logs: string, blocks: string };
       let subs: { pending: any, logs: any, heads: any };
@@ -712,7 +820,13 @@ describeDevNode('pallet_pq_account - PQ-signed transactions', (context) => {
         this.timeout(60000);
         const raw = await createTransaction(context, { data: initCode(COUNTER), gas: 200_000 });
         const { txResults } = await context.createBlock({ transactions: [raw] });
-        counter = lower((await rpc('eth_getTransactionReceipt', [txResults[0]])).contractAddress);
+        let receipt = await rpc('eth_getTransactionReceipt', [txResults[0]]);
+        // Under load the pool can take it in after the block is sealed: seal another.
+        for (let i = 0; !receipt && i < 5; i++) {
+          await context.createBlock();
+          receipt = await rpc('eth_getTransactionReceipt', [txResults[0]]);
+        }
+        counter = lower(receipt.contractAddress);
       });
 
       after(() => Object.values(subs ?? {}).forEach((sub) => sub.close()));
@@ -742,23 +856,25 @@ describeDevNode('pallet_pq_account - PQ-signed transactions', (context) => {
           pqEthTransaction(await ethTx({ nonce, to: counter, gasLimit: 100_000n + extraGas }), signer);
         const ecdsa = (who: { public: string, private: string }, nonce?: number) =>
           createTransaction(context, { from: who.public, privateKey: who.private, to: counter, gas: 100_000, nonce });
-        hashes = [];
-        // One by one, so the pool keeps this order.
-        for (const raw of [
+        const raws = [
           await ecdsa(alith),
           await pq(dorothyNonce),
           await ecdsa(dorothy, dorothyNonce + 1),
           await pq(dorothyNonce + 2),
-        ]) hashes.push(await sendRaw(context, raw));
+        ];
+        hashes = [];
+        // One by one, so the pool keeps this order.
+        for (const raw of raws) hashes.push(await sendRaw(context, raw));
         senders = [alith.public, dorothy.public, dorothy.public, dorothy.public].map(lower);
+        fields = raws.map((raw, i) => (i % 2 ? pqFields(raw) : {}));
 
         for (const [i, hash] of hashes.entries()) {
           const tx = await rpc('eth_getTransactionByHash', [hash]);
-          expect([tx.hash, lower(tx.from), tx.blockHash]).to.deep.equal([hash, senders[i], null]);
+          expect([tx.hash, lower(tx.from), tx.blockHash, pqOf(tx)]).to.deep.equal([hash, senders[i], null, fields[i]]);
         }
         const pendingTxs = await rpc('eth_pendingTransactions');
-        expect(pendingTxs.map((tx: any) => [tx.hash, lower(tx.from)]))
-          .to.have.deep.members(hashes.map((hash, i) => [hash, senders[i]]));
+        expect(pendingTxs.map((tx: any) => [tx.hash, lower(tx.from), pqOf(tx)]))
+          .to.have.deep.members(hashes.map((hash, i) => [hash, senders[i], fields[i]]));
 
         expect(await rpc('txpool_status')).to.deep.equal({ pending: '0x4', queued: '0x0' });
         const content = await rpc('txpool_content');
@@ -779,8 +895,8 @@ describeDevNode('pallet_pq_account - PQ-signed transactions', (context) => {
 
         expect(await ethNonce(context, dorothy.public, 'pending')).to.equal(dorothyNonce + 3);
         const pendingBlock = await rpc('eth_getBlockByNumber', ['pending', true]);
-        expect(pendingBlock.transactions.map((tx: any) => [tx.hash, lower(tx.from)]))
-          .to.deep.equal(hashes.map((hash, i) => [hash, senders[i]]));
+        expect(pendingBlock.transactions.map((tx: any) => [tx.hash, lower(tx.from), pqOf(tx)]))
+          .to.deep.equal(hashes.map((hash, i) => [hash, senders[i], fields[i]]));
         expect(Number(await rpc('eth_getBlockTransactionCountByNumber', ['pending']))).to.equal(4);
 
         expect(await rpc('eth_getFilterChanges', [filters.pending])).to.have.members(hashes);
@@ -792,8 +908,10 @@ describeDevNode('pallet_pq_account - PQ-signed transactions', (context) => {
         this.timeout(60000);
         await context.createBlock();
         block = await rpc('eth_getBlockByNumber', ['latest', true]);
-        expect(block.transactions.map((tx: any) => [tx.hash, lower(tx.from), tx.type]))
-          .to.deep.equal(hashes.map((hash, i) => [hash, senders[i], i % 2 ? '0x2' : '0x0']));
+        // Ethereum clients expect mixHash; zero, as there is no proof of work.
+        expect(block.mixHash).to.equal(ethers.ZeroHash);
+        expect(block.transactions.map((tx: any) => [tx.hash, lower(tx.from), tx.type, pqOf(tx)]))
+          .to.deep.equal(hashes.map((hash, i) => [hash, senders[i], i % 2 ? '0x2' : '0x0', fields[i]]));
         expect(await rpc('eth_getBlockByHash', [block.hash, true])).to.deep.equal(block);
         expect((await rpc('eth_getBlockByNumber', [block.number, false])).transactions).to.deep.equal(hashes);
         expect(await rpc('eth_getBlockTransactionCountByNumber', [block.number])).to.equal('0x4');
@@ -815,6 +933,7 @@ describeDevNode('pallet_pq_account - PQ-signed transactions', (context) => {
             status: '0x1', to: counter, cumulativeGasUsed: ethers.toQuantity(cumulative),
           });
           expect(lower(receipt.from)).to.equal(senders[i]);
+          expect(pqOf(receipt)).to.deep.equal(i % 2 ? { pqType: '0x50', pqScheme: '0x1' } : {});
           expect(receipt.logs.map((log: any) => [log.data, log.logIndex])).to.deep.equal([[word(i + 1), ethers.toQuantity(i)]]);
         }
         // The same call (nonzero → nonzero) costs a PQ transaction exactly the extra gas more.
@@ -834,6 +953,7 @@ describeDevNode('pallet_pq_account - PQ-signed transactions', (context) => {
         expect(subs.logs.results.map((log: any) => log.transactionHash)).to.deep.equal(hashes);
         await waitFor(subs.heads, 1);
         expect(subs.heads.results.map((head: any) => head.hash)).to.include(block.hash);
+        expect(subs.heads.results.map((head: any) => head.mixHash)).to.include(ethers.ZeroHash);
 
         const history = await rpc('eth_feeHistory', ['0x1', block.number, [50]]);
         expect(history.gasUsedRatio[0]).to.be.closeTo(Number(cumulative) / Number(block.gasLimit), 1e-9);
