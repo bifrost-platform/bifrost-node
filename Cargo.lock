@@ -1744,7 +1744,6 @@ dependencies = [
  "pallet-tx-pause",
  "pallet-utility",
  "parity-scale-codec",
- "pq-signatures",
  "precompile-balance",
  "precompile-bfc-offences",
  "precompile-bfc-staking",
