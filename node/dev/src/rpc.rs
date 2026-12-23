@@ -26,7 +26,7 @@ use sp_runtime::traits::{BlakeTwo256, Block as BlockT};
 
 use sc_client_api::{
 	backend::{Backend, StateBackend, StorageProvider},
-	UsageProvider,
+	BlockBackend, UsageProvider,
 };
 pub use sc_client_api::{AuxStore, BlockOf, BlockchainEvents};
 use sc_consensus_manual_seal::rpc::{ManualSeal, ManualSealApiServer};
@@ -55,7 +55,7 @@ where
 	C: StorageProvider<Block, BE>,
 	C: HeaderBackend<Block> + HeaderMetadata<Block, Error = BlockChainError> + 'static,
 	C: CallApiAt<Block>,
-	C: AuxStore,
+	C: AuxStore + BlockBackend<Block>,
 	C: Send + Sync + 'static,
 	C::Api: substrate_frame_rpc_system::AccountNonceApi<Block, AccountId, Nonce>,
 	C::Api: pallet_transaction_payment_rpc::TransactionPaymentRuntimeApi<Block, Balance>,

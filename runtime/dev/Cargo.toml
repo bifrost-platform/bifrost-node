@@ -105,7 +105,6 @@ pallet-tranche-custom-flows = { workspace = true }
 pallet-tranche-tx-registry-v3 = { workspace = true }
 pallet-pq-account = { workspace = true }
 pallet-pq-transaction = { workspace = true }
-pq-signatures = { workspace = true }
 
 # Precompiled Contracts
 pallet-evm-precompile-simple = { workspace = true }
@@ -189,7 +188,6 @@ std = [
 	"pallet-tranche-tx-registry-v3/std",
 	"pallet-pq-account/std",
 	"pallet-pq-transaction/std",
-	"pq-signatures/std",
 	"pallet-im-online/std",
 	"pallet-offences/std",
 	"pallet-identity/std",
