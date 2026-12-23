@@ -199,6 +199,19 @@ function pqFields(raw: string): Record<string, any> {
   };
 }
 
+/**
+ * Seals blocks until the transaction `hash` is in one and returns its receipt. The block that
+ * starts a staking round has no room left for transactions, so it may take a second block.
+ */
+async function seal(context: INodeContext, hash: string): Promise<ethers.TransactionReceipt> {
+  for (let blocks = 0; blocks < 2; blocks++) {
+    await context.createBlock();
+    // Raw RPC: ethers would answer a second request from its cache.
+    if (await customWeb3Request(context.web3, 'eth_getTransactionReceipt', [hash])) break;
+  }
+  return (await context.ethers.getTransactionReceipt(hash))!;
+}
+
 /** The `pq*` fields of an RPC object. */
 function pqOf(object: any): Record<string, any> {
   return Object.fromEntries(Object.entries(object).filter(([key]) => key.startsWith('pq'))) as any;
@@ -267,7 +280,9 @@ async function newPqAccount(context: INodeContext, funder: { private: string }, 
   const signer: PqSigner = { address: pqAddress(ML_DSA_65, key.publicKey), secretKey: key.secretKey, scheme: ML_DSA_65 };
   const pair = new Keyring({ type: 'ethereum' }).addFromUri(funder.private);
   await context.polkadotApi.tx.balances.transferKeepAlive(signer.address, 10n * 10n ** 18n).signAndSend(pair);
+  // A second block if the first started a staking round, which leaves no room for the transfer.
   await context.createBlock();
+  if ((await freeOf(context, signer.address)) === 0n) await context.createBlock();
   return { signer, publicKey: key.publicKey };
 }
 
@@ -499,15 +514,30 @@ describeDevNode('pallet_pq_account - PQ-signed transactions', (context) => {
       };
     }
 
-    /** Sends `tx` signed by `by` (dorothy's ML-DSA key), seals a block and returns the receipt. */
+    /** Sends `tx` signed by `by` (dorothy's ML-DSA key), seals it and returns the receipt. */
     async function sendAndSeal(tx: EthTx, by: PqSigner = signer) {
       const hash = await sendRaw(context, pqEthTransaction(tx, by));
       expect(hash).to.equal(pqRecord(tx, by).hash);
-      await context.createBlock();
-      const receipt = (await context.ethers.getTransactionReceipt(hash))!;
+      const receipt = await seal(context, hash);
       expect(receipt.status).to.equal(1);
       return receipt;
     }
+
+    /** Deploys `runtime` from dorothy and returns its address. */
+    async function deploy(runtime: string) {
+      const init = initCode(runtime);
+      const gasLimit = await context.ethers.estimateGas({ from: dorothy.public, data: init }) + extraGas;
+      const create = await ethTx({ to: null, data: init, gasLimit });
+      await sendAndSeal(create);
+      return ethers.getCreateAddress({ from: dorothy.public, nonce: create.nonce });
+    }
+
+    /** `address` as a 32-byte word, as a contract returns it. */
+    const word = (address: string) => ethers.zeroPadValue(address, 32).toLowerCase();
+    // Runtime code: CALLER, PUSH1 0, SSTORE, ADDRESS, PUSH1 0, MSTORE, PUSH1 32, PUSH1 0, RETURN.
+    const WALLET = '0x336000553060005260206000f3';
+    // Runtime code: CREATE an empty contract and return its address.
+    const CREATOR = '0x600060006000f060005260206000f3';
 
     before(async () => {
       chainId = (await context.ethers.getNetwork()).chainId;
@@ -678,8 +708,8 @@ describeDevNode('pallet_pq_account - PQ-signed transactions', (context) => {
 
       // A new PQ account, whose ECDSA is off, delegates itself in its first transaction and calls
       // itself: its key is set first, the authorization takes the nonce after the transaction's,
-      // and the delegated code runs in the same transaction. eth_estimateGas would run without
-      // the delegation, so the gas limit is set by hand.
+      // and the delegated code runs in the same transaction. The gas limit is set by hand here; the
+      // next test estimates it.
       const { signer: fresh, publicKey } = await newPqAccount(context, TEST_CONTROLLERS[0], 13);
       const own = pqEthTransaction({
         chainId, nonce: 0, maxPriorityFeePerGas: 0n, maxFeePerGas: gasPrice,
@@ -714,6 +744,89 @@ describeDevNode('pallet_pq_account - PQ-signed transactions', (context) => {
       expect(await ethNonce(context, fresh.address)).to.equal(3);
       const sponsoredTx = await customWeb3Request(context.web3, 'eth_getTransactionByHash', [sponsoredHash]);
       expect(pqOf(sponsoredTx)).to.deep.equal(pqFields(sponsored));
+    });
+
+    it('eth_estimateGas and eth_call apply the authorizations of a request\'s pqAuthorizationList', async function () {
+      this.timeout(60000);
+      const wallet = await deploy(WALLET);
+      const creator = await deploy(CREATOR);
+      const init = initCode(WALLET);
+      const initGas = await extraGasView(context, 'initExtraGas', ML_DSA_65);
+
+      // A new PQ account's first transaction delegates it and calls it: the authorization takes
+      // the nonce after the transaction's. The request item needs no scheme or signature.
+      const { signer: fresh, publicKey } = await newPqAccount(context, TEST_CONTROLLERS[0], 15);
+      const item = (nonce: number, chain = chainId, address = wallet) => ({
+        chainId: ethers.toQuantity(chain), address, nonce: ethers.toQuantity(nonce), authority: fresh.address,
+      });
+      const request = (list?: object[], fields: object = { to: fresh.address }) =>
+        ({ from: fresh.address, data: '0x', ...fields, ...(list ? { pqAuthorizationList: list } : {}) });
+      const estimate = async (list?: object[]) =>
+        BigInt(await customWeb3Request(context.web3, 'eth_estimateGas', [request(list)]));
+      const call = (list?: object[]) => customWeb3Request(context.web3, 'eth_call', [request(list), 'latest']);
+
+      // Without it, a plain transfer; with it, the wallet code runs, its SSTORE included.
+      expect(await estimate()).to.equal(21_000n);
+      expect(await call()).to.equal('0x');
+      const gas = await estimate([item(1)]);
+      expect(gas > 21_000n + 20_000n).to.equal(true);
+      expect(await call([item(1)])).to.equal(word(fresh.address));
+      // It raises the authority's nonce, as the transaction does: a contract the delegated code
+      // creates takes nonce 2 (the transaction's 0, the authorization's 1).
+      expect(await call([item(1, chainId, creator)])).to.equal(word(ethers.getCreateAddress({ from: fresh.address, nonce: 2 })));
+      // Skipped, as the transaction would skip them: a stale nonce, another chain.
+      expect(await call([item(0)])).to.equal('0x');
+      expect(await call([item(1, chainId + 1n)])).to.equal('0x');
+      // Refused: more than 8 of them, a contract creation.
+      expect(await failure(estimate(Array(9).fill(item(1))))).to.include('more than 8');
+      const creation = request([item(1)], { data: init });
+      expect(await failure(customWeb3Request(context.web3, 'eth_estimateGas', [creation]))).to.include('contract creation');
+
+      // The estimate plus the PQ extra gas, as the README adds it, pays for the transaction. Its
+      // pqAuthorizationList, as the RPC will show it, estimates the same.
+      const raw = pqEthTransaction({
+        chainId, nonce: 0, maxPriorityFeePerGas: 0n, maxFeePerGas: gasPrice,
+        gasLimit: gas + extraGas + initGas + 25_000n + extraGas, to: fresh.address, value: 0n, data: '0x',
+      }, fresh, publicKey, [pqAuthorization(chainId, wallet, 1, fresh)]);
+      expect(await estimate(pqFields(raw).pqAuthorizationList)).to.equal(gas);
+      const hash = await sendRaw(context, raw);
+      expect((await seal(context, hash)).status).to.equal(1);
+      expect(BigInt(await context.ethers.getStorage(fresh.address, 0))).to.equal(BigInt(fresh.address));
+    });
+
+    it('eth_estimateGas and eth_call take a standard authorizationList in hex, and a transfer carrying one is not priced as a plain one', async function () {
+      this.timeout(60000);
+      const wallet = await deploy(WALLET);
+      const creator = await deploy(CREATOR);
+
+      // An ECDSA account delegates itself in a transfer to itself: the nonce after the transaction's.
+      const authority = new ethers.Wallet(TEST_CONTROLLERS[7].private);
+      const nonce = await ethNonce(context, authority.address);
+      const { signature } = authority.authorizeSync({ address: wallet, nonce: nonce + 1, chainId });
+      // The standard form, as viem and ethers send it, `r` and `s` without leading zeros; and the
+      // earlier one.
+      const standard = {
+        chainId: ethers.toQuantity(chainId), address: wallet, nonce: ethers.toQuantity(nonce + 1),
+        yParity: ethers.toQuantity(signature.yParity), r: ethers.toQuantity(signature.r), s: ethers.toQuantity(signature.s),
+      };
+      const earlier = { ...standard, chainId: Number(chainId), yParity: signature.yParity === 1, r: signature.r, s: signature.s };
+      const transfer = { from: authority.address, to: authority.address, data: '0x' };
+      expect(BigInt(await customWeb3Request(context.web3, 'eth_estimateGas', [transfer]))).to.equal(21_000n);
+      for (const item of [standard, earlier]) {
+        const request = { ...transfer, authorizationList: [item] };
+        const gas = BigInt(await customWeb3Request(context.web3, 'eth_estimateGas', [request]));
+        expect(gas > 21_000n + 20_000n).to.equal(true);
+        expect(await customWeb3Request(context.web3, 'eth_call', [request, 'latest'])).to.equal(word(authority.address));
+      }
+
+      // The runtime raises the authority's nonce, as pqAuthorizationList does above.
+      const created = authority.authorizeSync({ address: creator, nonce: nonce + 1, chainId }).signature;
+      const request = {
+        ...transfer,
+        authorizationList: [{ ...standard, address: creator, yParity: ethers.toQuantity(created.yParity), r: created.r, s: created.s }],
+      };
+      expect(await customWeb3Request(context.web3, 'eth_call', [request, 'latest']))
+        .to.equal(word(ethers.getCreateAddress({ from: authority.address, nonce: nonce + 2 })));
     });
 
     it('rejects a stale, tampered, unauthorized or underpaid PQ transaction', async function () {
