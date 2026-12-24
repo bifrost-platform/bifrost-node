@@ -1178,6 +1178,45 @@ describeDevNode('pallet_pq_account - the ECDSA freeze', (context) => {
     return (await context.polkadotApi.rpc.chain.getHeader()).number.toNumber();
   }
 
+  it('refuses a registration by the code an account delegated to', async function () {
+    this.timeout(60000);
+    // CALLs 0x0A00 with its calldata, and reverts if that does.
+    const forwarder = '0x363d3d373d3d363d3d610a005af13d600060003e601b573d6000fd5b3d6000f3';
+    const owner = ethers.Wallet.createRandom();
+    const funder = new ethers.Wallet(TEST_CONTROLLERS[5].private);
+    const { chainId } = await context.ethers.getNetwork();
+    const fees = { chainId, type: 2, maxFeePerGas: BigInt(await context.web3.eth.getGasPrice()), maxPriorityFeePerGas: 0n };
+    const nonce = await ethNonce(context, funder.address);
+    const deploy = await sendRaw(context, await funder.signTransaction({ ...fees, nonce, gasLimit: 1_000_000n, data: initCode(forwarder) }));
+    await sendRaw(context, await funder.signTransaction({
+      ...fees, nonce: nonce + 1, gasLimit: 21_000n, to: owner.address, value: 10n ** 19n,
+    }));
+    const { contractAddress } = await seal(context, deploy);
+
+    const key = ml_dsa65.keygen(new Uint8Array(32).fill(41));
+    const signer: PqSigner = { address: owner.address, secretKey: key.secretKey, scheme: ML_DSA_65 };
+    const pop = pqSign(signer, u8aConcat(
+      stringToU8a('pq-account/pop/v1'), context.polkadotApi.genesisHash.toU8a(), hexToU8a(owner.address),
+    ));
+    const data = new ethers.Interface(['function registerKeys((uint8,uint8,bytes,bytes)[])'])
+      .encodeFunctionData('registerKeys', [[[ML_DSA_65, 0, key.publicKey, pop]]]);
+    const call = { ...fees, data, gasLimit: 2_000_000n };
+    const authorization = await owner.authorize({ address: contractAddress!, nonce: 1, chainId });
+    const viaDelegate = await seal(context, await sendRaw(context, await owner.signTransaction({
+      ...call, type: 4, nonce: 0, to: owner.address, authorizationList: [authorization],
+    })));
+    expect(viaDelegate.status).to.equal(0);
+    expect(await pqAccountOf(context, owner.address)).to.equal(null);
+
+    // Undelegated, it registers the key itself.
+    const undelegate = await owner.authorize({ address: ethers.ZeroAddress, nonce: 3, chainId });
+    const direct = await seal(context, await sendRaw(context, await owner.signTransaction({
+      ...call, type: 4, nonce: 2, to: '0x0000000000000000000000000000000000000A00', authorizationList: [undelegate],
+    })));
+    expect(direct.status).to.equal(1);
+    expect((await pqAccountOf(context, owner.address)).ecdsaDisabled).to.equal(false);
+  });
+
   it('is refused until every guardian holds PQ keys, then blocks every ECDSA signature', async function () {
     this.timeout(180000);
     const api = context.polkadotApi;
@@ -1187,6 +1226,13 @@ describeDevNode('pallet_pq_account - the ECDSA freeze', (context) => {
       const signer: PqSigner = { address: guardian.public, secretKey: keys[i].secretKey, scheme: ML_DSA_65 };
       await registerRoutineKey(context, guardian, signer, keys[i].publicKey);
     }
+    // A scheduled freeze can be cancelled, or moved.
+    expect(await freeze(await blockNumber() + 5)).to.equal(null);
+    await api.tx.sudo.sudo(api.tx.pqAccount.cancelEcdsaFreeze())
+      .signAndSend(new Keyring({ type: 'ethereum' }).addFromUri(guardians[0].private));
+    await context.createBlock();
+    expect((await api.query.pqAccount.ecdsaFreezeAt() as any).isNone).to.equal(true);
+    expect(await freeze(await blockNumber() + 50)).to.equal(null);
     const at = await blockNumber() + 3;
     expect(await freeze(at)).to.equal(null);
     expect((await api.query.pqAccount.ecdsaFreezeAt() as any).toJSON()).to.equal(at);
