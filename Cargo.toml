@@ -154,12 +154,12 @@ pallet-cccp-relay-queue = { default-features = false, path = "pallets/cccp-relay
 pallet-permissioned-authority = { default-features = false, path = "pallets/permissioned-authority" }
 
 # Post-quantum signatures (gleipnir)
-pallet-pq-account = { default-features = false, git = "https://github.com/bifrost-platform/gleipnir", tag = "v0.2.1" }
-pallet-pq-transaction = { default-features = false, git = "https://github.com/bifrost-platform/gleipnir", tag = "v0.2.1" }
-pq-account-client = { git = "https://github.com/bifrost-platform/gleipnir", tag = "v0.2.1" }
-precompile-pq-account = { default-features = false, git = "https://github.com/bifrost-platform/gleipnir", tag = "v0.2.1" }
-precompile-pq-transaction = { default-features = false, git = "https://github.com/bifrost-platform/gleipnir", tag = "v0.2.1" }
-precompile-pq-verifier = { default-features = false, git = "https://github.com/bifrost-platform/gleipnir", tag = "v0.2.1" }
+pallet-pq-account = { default-features = false, git = "https://github.com/bifrost-platform/gleipnir", tag = "v0.3.0" }
+pallet-pq-transaction = { default-features = false, git = "https://github.com/bifrost-platform/gleipnir", tag = "v0.3.0" }
+pq-account-client = { git = "https://github.com/bifrost-platform/gleipnir", tag = "v0.3.0" }
+precompile-pq-account = { default-features = false, git = "https://github.com/bifrost-platform/gleipnir", tag = "v0.3.0" }
+precompile-pq-transaction = { default-features = false, git = "https://github.com/bifrost-platform/gleipnir", tag = "v0.3.0" }
+precompile-pq-verifier = { default-features = false, git = "https://github.com/bifrost-platform/gleipnir", tag = "v0.3.0" }
 
 # OmniFi tranche-system Pallets
 pallet-tranche-system = { default-features = false, path = "pallets/omnifi/tranche-system" }

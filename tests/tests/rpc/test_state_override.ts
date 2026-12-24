@@ -69,6 +69,14 @@ describeDevNode('eth_call and eth_estimateGas - state overrides', (context) => {
     expect(await call(creation, rich)).to.deep.equal({ result: GUARDED });
   });
 
+  it('refuses an oversized code override, in eth_call and eth_estimateGas', async function () {
+    const code = (length: number) => ({ [TARGET]: { code: '0x' + '00'.repeat(length) } });
+    expect(await call({ to: TARGET }, code(49_152))).to.deep.equal({ result: '0x' });
+    for (const run of [call, estimate]) {
+      expect((await run({ to: TARGET }, code(49_153))).error).to.match(/the limit is 49152/);
+    }
+  });
+
   it('reads the fee fields as Geth does', async function () {
     // gasPrice with an EIP-1559 field is refused.
     for (const fee of [{ maxFeePerGas: gasPrice }, { maxPriorityFeePerGas: '0x0' }]) {

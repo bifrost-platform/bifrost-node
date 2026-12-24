@@ -91,13 +91,15 @@ where
 		gas_limit: U256,
 		base_fee: U256,
 	) -> bool {
-		// Case 1: Check if user has ERC20 fee token set
-		if let Some(token) = UserFeeToken::<T>::get(caller) {
-			return Self::validate_erc20_fee_user(caller, token, gas_limit, base_fee);
+		// Case 1: Fee token setup calls (truly feeless). First, so that an account whose fee
+		// token no longer covers its fees can still change or clear it.
+		if Self::is_feeless_internal(caller, target, input) {
+			return true;
 		}
 
-		// Case 2: Fee token setup calls (truly feeless)
-		Self::is_feeless_internal(caller, target, input)
+		// Case 2: Check if user has ERC20 fee token set
+		UserFeeToken::<T>::get(caller)
+			.is_some_and(|token| Self::validate_erc20_fee_user(caller, token, gas_limit, base_fee))
 	}
 
 	/// Returns `true` if the call should have zero gas fee (truly free).
@@ -213,7 +215,8 @@ where
 					// Invalid input format
 					false
 				} else if Call::<T>::clear_user_fee_token_selectors().contains(&selector) {
-					!Self::is_rate_limited(caller)
+					// An account without a fee token has nothing to clear, so it pays.
+					UserFeeToken::<T>::contains_key(caller) && !Self::is_rate_limited(caller)
 				} else {
 					false
 				};

@@ -1,14 +1,17 @@
 import { expect } from 'chai';
 import { ethers } from 'ethers';
 
+import { Keyring } from '@polkadot/api';
+
 import { TEST_CONTROLLERS } from '../../constants/keys';
 
 import { customWeb3Request } from '../providers';
 import { describeDevNode } from '../set_dev_node';
 
-const baltathar = TEST_CONTROLLERS[1];
+const [alith, baltathar] = TEST_CONTROLLERS;
 
-// BifrostTransactionPayment precompile; `clearUserFeeToken()` on it is feeless.
+// BifrostTransactionPayment precompile; `clearUserFeeToken()` on it is feeless for an account that
+// has a fee token.
 const TX_PAYMENT_PRECOMPILE = '0x0000000000000000000000000000000000000810';
 const CLEAR_USER_FEE_TOKEN = '0xc1e1da08';
 const GAS_PRICE = 1_000_000_000_000n;
@@ -31,6 +34,18 @@ describeDevNode('Feeless calls carrying EIP-7702 authorizations', (context) => {
     return { authority: authority.address, auth };
   }
 
+  // Sets a fee token the chain does not accept: the account can no longer pay with it.
+  async function setFeeToken(address: string) {
+    const api = context.polkadotApi;
+    const key = api.query.bifrostTransactionPayment.userFeeToken.key(address);
+    const token = ethers.Wallet.createRandom().address;
+    await api.tx.sudo.sudo(api.tx.system.setStorage([[key, token]]))
+      .signAndSend(new Keyring({ type: 'ethereum' }).addFromUri(alith.private));
+    await context.createBlock();
+    expect((await api.query.bifrostTransactionPayment.userFeeToken(address)).toString().toLowerCase())
+      .to.equal(token.toLowerCase());
+  }
+
   async function send(rawTx: string) {
     const { txResults } = await context.createBlock({ transactions: [rawTx] });
     return txResults[0];
@@ -38,6 +53,7 @@ describeDevNode('Feeless calls carrying EIP-7702 authorizations', (context) => {
 
   it('lets an account without balance make a feeless call', async () => {
     const sender = ethers.Wallet.createRandom();
+    await setFeeToken(sender.address);
     const rawTx = await sender.signTransaction({
       type: 2,
       chainId,
@@ -59,6 +75,7 @@ describeDevNode('Feeless calls carrying EIP-7702 authorizations', (context) => {
 
   it('refuses a feeless call with authorizations from an account without balance', async () => {
     const sender = ethers.Wallet.createRandom();
+    await setFeeToken(sender.address);
     const { authority, auth } = await freshAuthorization();
     const rawTx = await sender.signTransaction({
       type: 4,
@@ -87,6 +104,7 @@ describeDevNode('Feeless calls carrying EIP-7702 authorizations', (context) => {
 
   it('charges the fee of a feeless call with authorizations', async () => {
     const sender = new ethers.Wallet(baltathar.private);
+    await setFeeToken(baltathar.public);
     const { authority, auth } = await freshAuthorization();
     const balanceBefore = await context.web3.eth.getBalance(baltathar.public);
     const rawTx = await sender.signTransaction({
